@@ -1,0 +1,23 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Secretos: nunca al repo
+.env
+.env.*
+!.env.example
+secrets/
+*.json.key
+service-account*.json
+
+# Datos personales (CSV de Notion, PDFs bancarios, boletas): nunca al repo
+data/private/
+
+# Editor / sistema
+.idea/
+.vscode/
+.DS_Store

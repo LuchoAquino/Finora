@@ -1,0 +1,20 @@
+# Postgres local para desarrollo. En producción se usa Neon (misma versión mayor).
+# Puerto 5434 para no chocar con otro Postgres de la PC.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: finora
+      POSTGRES_PASSWORD: finora
+      POSTGRES_DB: finora
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U finora -d finora"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  postgres_data:

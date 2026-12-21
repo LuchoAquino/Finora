@@ -1,0 +1,44 @@
+[project]
+name = "finora"
+version = "0.1.0"
+description = "Bot de Telegram para finanzas personales: texto, audio, fotos y estados de cuenta → Postgres y Google Sheets"
+readme = "README.md"
+authors = [{ name = "Lucho Aquino" }]
+requires-python = ">=3.12"
+dependencies = [
+    "aiogram>=3.34.0",
+    "alembic>=1.20.1",
+    "gspread>=6.2.1",
+    "httpx>=0.29.0",
+    "litellm>=1.114.2",
+    "psycopg[binary]>=3.3.10",
+    "pydantic-settings>=2.16.4",
+    "pymupdf>=2.3",
+    "rapidfuzz>=4.0.1",
+    "sqlalchemy[asyncio]>=2.1.10",
+    "tzdata>=2026.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.8,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["migrations/versions"]  # generadas por Alembic
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.uv]
+link-mode = "copy"  # el disco Data no admite hardlinks con la caché de uv
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]  # filas de CSV de ejemplo, más legibles en una sola línea
