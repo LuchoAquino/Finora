@@ -35,7 +35,10 @@ class Draft:
     category_guess: str | None = None  # la categoría que propone el LLM, si la hay
     currency_explicit: bool = False  # True si el mensaje dijo la moneda ("soles", "€")
     raw_text: str = ""
-    source: str = "text"
+    source: str = "text"  # text / audio / photo
+    file_hash: str | None = None  # sha256 de la foto: para detectar reenvíos (fase 4)
+    method_hint: str | None = None  # foto: por qué se eligió el medio ("la imagen dice ****1234")
+    duplicate_checked: bool = False  # True si ya pasó por la pregunta de duplicados (fase 4)
 
     @property
     def signed_amount(self) -> Decimal:
@@ -83,16 +86,27 @@ def method_aliases(names: list[str]) -> list[tuple[str, str]]:
     return sorted(aliases, key=lambda a: -len(a[0]))
 
 
+def find_method(text: str, names: list[str]) -> str | None:
+    """El medio de pago que nombra el texto ("con la bcp crédito" → "BCP Crédito"), o None."""
+    norm = f" {re.sub(r'[^a-z0-9 ]', ' ', normalize(text))} "
+    for alias, name in method_aliases(names):
+        if f" {alias} " in norm:
+            return name
+    return None
+
+
 def quick_parse(text: str, methods: dict[str, str], today: dt.date, default_currency: str = "EUR") -> Draft | None:
     """Intenta entender un mensaje simple. `methods` = {nombre: moneda por defecto}."""
     norm = f" {normalize(text).strip()} "
 
-    method = None
-    for alias, name in method_aliases(list(methods)):
-        if f" {alias} " in norm:
-            method = name
-            norm = norm.replace(f" {alias} ", " ", 1)
-            break
+    method = find_method(text, list(methods))
+    # Se quita el alias del texto para que no termine en la descripción. Si solo aparece
+    # pegado a un signo ("n26."), el camino rápido no se arriesga y el medio queda vacío.
+    alias = next((a for a, n in method_aliases(list(methods)) if n == method and f" {a} " in norm), None)
+    if alias:
+        norm = norm.replace(f" {alias} ", " ", 1)
+    else:
+        method = None
 
     tokens = norm.split()
     if any(t in NEEDS_LLM for t in tokens):

@@ -21,6 +21,8 @@ COMMANDS = [
     BotCommand(command="resumen", description="Gastos del mes por categoría"),
     BotCommand(command="deshacer", description="Borra lo último que registraste"),
     BotCommand(command="medios", description="Tus medios de pago"),
+    BotCommand(command="conectar", description="Conecta tu Google Sheet"),
+    BotCommand(command="sincronizar", description="Reescribe tu Google Sheet ahora"),
     BotCommand(command="help", description="Cómo usar Finora"),
 ]
 

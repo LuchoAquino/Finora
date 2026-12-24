@@ -5,8 +5,11 @@ Se saltan solos si Postgres no está levantado (`make up`).
 
 import asyncio
 import datetime as dt
+import io
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import psycopg
 import pytest
@@ -128,3 +131,199 @@ def test_new_user_gets_defaults():
     cats, methods = run(scenario)
     assert len(cats) == len(repository.DEFAULT_CATEGORIES)
     assert [m.name for m in methods] == ["Efectivo"]
+
+
+def test_photo_draft_keeps_file_hash_and_card_last4():
+    async def scenario(factory):
+        async with factory() as s, s.begin():
+            await repository.ensure_user(s, USER)
+            await repository.save_payment_method(s, USER, "BNP Paribas", "EUR", "4821")
+            await repository.save_payment_method(s, USER, "BNP Paribas", "EUR")  # sin dígitos: no los borra
+            groceries = await repository.get_or_create_category(s, USER, "Groceries")
+            methods = {m.name: m for m in await repository.payment_methods(s, USER)}
+            draft = Draft(
+                "Lidl",
+                Decimal("7.72"),
+                "EUR",
+                dt.date(2026, 12, 15),
+                payment_method="BNP Paribas",
+                source="photo",
+                file_hash="f" * 64,
+            )
+            s.add_all(_to_transactions(draft, USER, groceries.id, methods))
+        async with factory() as s:
+            return methods["BNP Paribas"].card_last4, await s.scalar(select(Transaction))
+
+    last4, tx = run(scenario)
+    assert last4 == "4821"
+    assert (tx.source, tx.file_hash, tx.amount) == ("photo", "f" * 64, Decimal("-7.72"))
+
+
+# ── Flujo completo de un PDF en el bot, con mensajes de Telegram falsos ──────────────────
+
+BNP_PDF = Path("data/private/samples/bnp/ESTADO-CUENTA-BNP.pdf")
+
+
+class FakeMessage:
+    """Lo mínimo de aiogram.Message que usan los handlers: responder, editar y descargar."""
+
+    def __init__(self, chat: list, user_id: int, files: dict, text: str = "", document=None):
+        self.chat_log, self.files = chat, files
+        self.from_user, self.chat = SimpleNamespace(id=user_id), SimpleNamespace(id=1)
+        self.text = self.html_text = text
+        self.document, self.caption, self.reply_markup = document, None, None
+        self.bot = SimpleNamespace(download=self._download, send_chat_action=AsyncMock())
+
+    async def _download(self, file_id):
+        return io.BytesIO(self.files[file_id])
+
+    async def answer(self, text, reply_markup=None):
+        sent = FakeMessage(self.chat_log, 0, self.files, text)
+        sent.reply_markup = reply_markup
+        self.chat_log.append(sent)
+        return sent
+
+    async def edit_text(self, text, reply_markup=None):
+        self.text = self.html_text = text
+        self.reply_markup = reply_markup
+
+    async def edit_reply_markup(self, reply_markup=None):
+        self.reply_markup = reply_markup
+
+
+async def press(message: FakeMessage, label: str) -> None:
+    """Toca el botón cuyo texto empieza con `label`, como lo haría Telegram."""
+    from finora.bot import handlers
+
+    data = next(
+        b.callback_data for row in message.reply_markup.inline_keyboard for b in row if b.text.startswith(label)
+    )
+    handler = {
+        "si": handlers.on_import_report,
+        "sd": handlers.on_import_duplicates,
+        "sg": handlers.on_import_groups,
+        "sh": handlers.on_import_group_one,
+        "sw": handlers.on_import_duplicate_one,
+        "ss": handlers.on_import_starred,
+        "c": handlers.on_category,
+    }[data.split("|")[0]]
+    await handler(SimpleNamespace(data=data, from_user=SimpleNamespace(id=USER), message=message, answer=AsyncMock()))
+
+
+def test_pdf_import_flow(monkeypatch):
+    if not BNP_PDF.exists():
+        pytest.skip("muestra privada no disponible")
+    from finora.bot import handlers
+    from finora.config import get_settings
+
+    monkeypatch.setattr(handlers, "allowed", lambda uid: True)
+    syncs: list[int] = []  # el Sheet no se toca en los tests: solo cuento cuántas veces se pide
+    monkeypatch.setattr(handlers.sheets_sync, "schedule", syncs.append)
+    no_names = get_settings().model_copy(update={"own_names": ""})  # el test no depende de mi .env
+    monkeypatch.setattr(handlers, "get_settings", lambda: no_names)
+    files = {"pdf": BNP_PDF.read_bytes()}
+    document = SimpleNamespace(file_id="pdf", file_size=len(files["pdf"]), mime_type="application/pdf")
+
+    async def count(factory):
+        async with factory() as s:
+            return await s.scalar(select(func.count()).select_from(Transaction))
+
+    async def scenario(factory):
+        monkeypatch.setattr(handlers, "session", lambda: factory())
+        chat: list[FakeMessage] = []
+        user_msg = FakeMessage(chat, USER, files, document=document)
+
+        # Solo verificar: informe y nada más.
+        await handlers.on_pdf(user_msg)
+        report = chat[0]
+        assert "BNP Paribas" in report.text and "✅ 0 coinciden" in report.text and "➕ " in report.text
+        await press(report, "👍 Listo")
+        assert "no guardé nada" in chat[-1].text and await count(factory) == 0
+        assert syncs == []  # solo verificar no cambia nada: no hay nada que sincronizar
+
+        # 1ª importación: base vacía → sin repetidos; las comisiones tienen ⭐ por regla y se guardan en lote.
+        chat.clear()
+        await handlers.on_pdf(user_msg)
+        await press(chat[0], "➕ Importar los")
+        stage = chat[1]
+        assert stage.text.startswith("⭐") and "Bank fees" in stage.text
+        await press(stage, "✅ Guardar")
+        saved = await count(factory)
+        assert saved > 0 and f"guardé {saved}" in chat[2].text
+        cards = chat[3:]
+        assert cards and all("¿Categoría?" in c.text for c in cards)  # los ❓, uno por uno
+        await press(cards[0], "Groceries")
+        assert "✅ Guardado" in cards[0].text and await count(factory) == saved + 1
+
+        # 2ª vez, el mismo PDF: aviso de archivo repetido y todo lo guardado sale como 🔁.
+        chat.clear()
+        await handlers.on_pdf(user_msg)
+        assert "Ya importaste este archivo" in chat[0].text and f"✅ {saved + 1} coinciden" in chat[0].text
+        await press(chat[0], "➕ Importar")
+        dups = chat[1]
+        assert f"{saved + 1} movimientos parecen ya registrados" in dups.text
+        await press(dups, "🔍 Revisar uno por uno")
+        assert dups.text.startswith(f"🔁 <b>1 de {saved + 1}</b>")
+        await press(dups, "✅ Es el mismo")
+        assert dups.text.startswith(f"🔁 <b>2 de {saved + 1}</b>")
+        await press(dups, "⏩ Los que quedan")
+        assert f"{saved + 1} ya estaban" in dups.text
+        assert "guardé 0" in chat[2].text and await count(factory) == saved + 1
+
+        # Un texto que repite un movimiento guardado: el bot pregunta antes de guardarlo.
+        async with factory() as s:
+            old = await s.scalar(select(Transaction).where(Transaction.source == "pdf").limit(1))
+        twin = Draft("Comisión", abs(old.amount), "EUR", old.date, payment_method="BNP Paribas", source="text")
+        pid = handlers.pending.add(USER, twin)
+        card_msg = FakeMessage(chat, 0, files)
+        card_msg.reply_markup = handlers._category_markup(pid, twin, *await _cats_and_suggester(factory))
+        await press(card_msg, "Groceries")
+        assert "parece que ya lo registraste" in card_msg.text and await count(factory) == saved + 1
+        await press(card_msg, "➕ Es otro")
+        assert "✅ Guardado" in card_msg.text and await count(factory) == saved + 2
+
+        # /deshacer: primero el último guardado suelto, después el lote del PDF entero.
+        await handlers.undo(user_msg)
+        await handlers.undo(user_msg)
+        assert await count(factory) == saved
+        await handlers.undo(user_msg)
+        assert "Borré" in chat[-1].text and await count(factory) == 0
+        # Una sincronización por cada cambio: lote ⭐, tarjeta, texto "es otro" y 3 /deshacer.
+        assert syncs == [USER] * 6
+
+    run(scenario)
+
+
+async def _cats_and_suggester(factory):
+    from finora.categorize import CategorySuggester
+
+    async with factory() as s:
+        cats = await repository.categories(s, USER)
+        return cats, CategorySuggester(await repository.category_history(s, USER))
+
+
+def test_sheet_rows():
+    async def scenario(factory):
+        async with factory() as s, s.begin():
+            await repository.ensure_user(s, USER)
+            visa = await repository.get_or_create_payment_method(s, USER, "BCP Crédito", "USD")
+            visa.statement_day = 10
+            cat = await repository.get_or_create_category(s, USER, "Subscription")
+            await s.flush()
+            methods = {m.name: m for m in await repository.payment_methods(s, USER)}
+            for day, desc in ((5, "Netflix"), (20, "Spotify")):
+                draft = Draft(desc, Decimal("9.99"), "USD", dt.date(2026, 8, day), payment_method="BCP Crédito")
+                s.add_all(_to_transactions(draft, USER, cat.id, methods))
+        async with factory() as s:
+            await repository.set_sheet(s, USER, "abc")
+            await s.commit()
+        async with factory() as s:
+            return await repository.sheet_rows(s, USER), await repository.get_sheet(s, USER)
+
+    rows, sheet_id = run(scenario)
+    assert sheet_id == "abc"
+    # Del más reciente al más antiguo; el ciclo de la tarjeta como en Notion.
+    assert [(r[0], r[1], r[6]) for r in rows] == [
+        ("Spotify", -9.99, "ago–sep 2026"),
+        ("Netflix", -9.99, "jul–ago 2026"),
+    ]

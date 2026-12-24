@@ -1,4 +1,4 @@
-"""Borradores esperando a que elija la categoría.
+"""Lo que espera una respuesta mía: borradores sin categoría y fotos sin confirmar el medio de pago.
 
 Viven en memoria (un diccionario), no en Postgres: a la base de datos solo llega lo confirmado.
 Cada borrador tiene un id corto que viaja en los botones de Telegram (callback_data admite
@@ -18,23 +18,30 @@ TTL_SECONDS = 24 * 3600
 
 
 @dataclass
-class Pending:
+class PhotoBatch:
+    """Los movimientos leídos de una foto, mientras confirmo su medio de pago (un toque por foto)."""
+
+    drafts: list[Draft]
+
+
+@dataclass
+class Pending[T]:
     user_id: int
-    draft: Draft
+    value: T  # un Draft (espera categoría) o un PhotoBatch (espera confirmar el medio)
     created: float = field(default_factory=time.time)
 
 
-class PendingStore:
+class PendingStore[T]:
     def __init__(self) -> None:
-        self._items: dict[str, Pending] = {}
+        self._items: dict[str, Pending[T]] = {}
 
-    def add(self, user_id: int, draft: Draft) -> str:
+    def add(self, user_id: int, value: T) -> str:
         self._prune()
         pending_id = secrets.token_urlsafe(6)  # 8 caracteres, imposible de adivinar
-        self._items[pending_id] = Pending(user_id, draft)
+        self._items[pending_id] = Pending(user_id, value)
         return pending_id
 
-    def get(self, pending_id: str, user_id: int) -> Pending | None:
+    def get(self, pending_id: str, user_id: int) -> Pending[T] | None:
         item = self._items.get(pending_id)
         return item if item and item.user_id == user_id else None  # nadie toca borradores ajenos
 

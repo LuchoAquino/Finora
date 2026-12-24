@@ -11,12 +11,26 @@ Orden de preferencia:
 En el spike de la fase 0, los pasos 1 y 2 acertaron el 82 % de las veces cuando había historial.
 """
 
+import re
 import unicodedata
 from collections import Counter, defaultdict
 
 from rapidfuzz import fuzz, process
 
 FUZZY_MIN_SCORE = 88  # 0-100; por debajo de esto, "parecido" ya no es fiable
+
+# Reglas fijas para los códigos de los bancos: ganan al historial porque son inequívocas.
+BANK_RULES = (
+    (r"\bITF\b|MANT\. CUENTA|COMMISSIONS|COTISATION|FRAIS|\bFee for\b", "Bank fees"),
+    (r"PAG\.T\.PROP\.VISA|DEUDA VISA|PAGO BANCA MOVIL|PAGO DEUDA PENDIENTE", "Credit card payments"),
+    # Transferencias entre mis cuentas: la referencia que ponen N26/Revolut, o "cuentas propias" del BCP.
+    (r"Sent from (?:N26|Revolut|BNP)|Enviada desde|Envoy[ée] depuis|TRAN\.CTAS\.PROP", "Abono -> Tarjeta"),
+)
+
+
+def rule_category(text: str) -> str | None:
+    """La categoría que dicta una regla fija ("IMPUESTO ITF" → "Bank fees"), o None."""
+    return next((name for pattern, name in BANK_RULES if re.search(pattern, text, re.IGNORECASE)), None)
 
 
 def key(description: str) -> str:
@@ -26,6 +40,23 @@ def key(description: str) -> str:
     """
     text = unicodedata.normalize("NFKD", description).encode("ascii", "ignore").decode()
     return text.split(" - ")[0].strip().lower()
+
+
+def _is_transfer_text(k: str) -> bool:
+    return k.startswith(("virement", "transferencia", "tran."))
+
+
+def is_own_name(description: str, own_names: list[str]) -> bool:
+    """¿La contraparte de una transferencia soy yo? ("Virement a Juan Perez Gomez").
+
+    Cada nombre de OWN_NAMES cuenta si TODAS sus palabras aparecen, en cualquier orden.
+    Se mira solo la descripción (la contraparte), nunca el texto completo del banco, porque
+    ahí aparece mi nombre también como emisor de las transferencias a otras personas.
+    """
+    if not _is_transfer_text(key(description)):
+        return False
+    words = set(key(description).replace(".", " ").split())
+    return any(name and set(key(name).split()) <= words for name in own_names)
 
 
 class CategorySuggester:
@@ -44,7 +75,10 @@ class CategorySuggester:
             return self.by_key[k].most_common(1)[0][0]
         if self.by_key:
             match = process.extractOne(k, self.by_key.keys(), scorer=fuzz.token_set_ratio)
-            if match and match[1] >= FUZZY_MIN_SCORE:
+            # token_set_ratio da 100 si una está contenida en la otra: bien para "carrefour" ⊂ "carrefour city",
+            # mal para una transferencia: "juan" ⊂ "virement a juan …" no dice nada de la categoría.
+            # Las transferencias solo toman ⭐ del historial exacto.
+            if match and match[1] >= FUZZY_MIN_SCORE and not _is_transfer_text(k):
                 return self.by_key[match[0]].most_common(1)[0][0]
         return None
 

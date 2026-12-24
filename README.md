@@ -2,7 +2,7 @@
 
 Bot de Telegram para mis finanzas personales. Le mandas tus gastos por **texto, audio, foto de una boleta o el PDF del estado de cuenta**. Extrae los movimientos, te pregunta la categoría y si es un posible duplicado, y los guarda en Postgres y en tu Google Sheets.
 
-> 🚧 En construcción: fase 1 (núcleo: texto → movimiento → categoría). Plan: [docs/plans/2026-12-finora-v1.md](docs/plans/2026-12-finora-v1.md) · Bitácora: [docs/bitacora/](docs/bitacora/)
+> 🚧 En construcción: fase 5 (Google Sheets). Ya funcionan texto, notas de voz, fotos, PDFs de estados de cuenta (verificación y duplicados). Plan: [docs/plans/2026-12-finora-v1.md](docs/plans/2026-12-finora-v1.md) · Bitácora: [docs/bitacora/](docs/bitacora/)
 
 ## Desarrollo
 

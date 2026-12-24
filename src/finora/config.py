@@ -29,7 +29,15 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     llm_text_model: str = "groq/openai/gpt-oss-20b"
-    llm_fallback_model: str = "gemini/gemini-flash-latest"
+    llm_fallback_model: str = "gemini/gemini-flash-lite-latest"  # respaldo de texto y visión (ver bitácora fase 2)
+    llm_vision_model: str = "groq/qwen/qwen3.8-27b"  # el único de Groq que lee imágenes (fase 0)
+    llm_audio_model: str = "groq/whisper-large-v3-turbo"
+    llm_audio_fallback_model: str = "groq/whisper-large-v3"  # otra cuota diaria en Groq
+
+    # Mis nombres tal como salen en los estados de cuenta, separados por comas (p. ej.
+    # "Perez Gomez, Juan Perez"). Una transferencia a/de esos nombres es entre mis cuentas
+    # (⭐ "Abono -> Tarjeta"). Vive en .env y no en el código: es un dato personal.
+    own_names: str = ""
 
     # Moneda y zona horaria por defecto ("hoy" y "ayer" dependen de dónde estoy).
     default_currency: str = "EUR"
@@ -52,6 +60,10 @@ class Settings(BaseSettings):
     def psycopg_url(self) -> str:
         """La misma URL en el formato que entiende psycopg directamente (sin "+psycopg")."""
         return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+    @property
+    def own_name_list(self) -> list[str]:
+        return [n.strip() for n in self.own_names.split(",") if n.strip()]
 
     @property
     def allowed_ids(self) -> set[int]:

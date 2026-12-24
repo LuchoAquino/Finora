@@ -1,5 +1,5 @@
 # Atajos del proyecto. `make help` lista los comandos.
-.PHONY: help install up down migrate bot import-notion check test lint
+.PHONY: help install up down migrate bot import-notion check eval-photos test lint
 
 help:  ## Lista los comandos
 	@grep -E "^[a-z-]+:.*##" $(MAKEFILE_LIST) | awk -F ":.*## " '{printf "  make %-14s %s\n", $$1, $$2}'
@@ -25,6 +25,10 @@ import-notion:  ## Importa data/private/notion_expenses.csv (USER_ID=<id> si hay
 check:  ## Verifica los servicios externos configurados en .env
 	uv run python scripts/check_services.py
 
+
+
+eval-photos:  ## Mide la lectura de fotos contra data/private/samples/expected.json (gasta cuota de Groq)
+	uv run python scripts/eval_photos.py
 
 
 test:  ## Tests
