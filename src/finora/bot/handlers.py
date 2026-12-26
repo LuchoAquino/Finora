@@ -73,10 +73,12 @@ from finora.statements import UnknownStatement, read_statement
 
 log = logging.getLogger(__name__)
 router = Router()
-pending: PendingStore[Draft] = PendingStore()  # borradores esperando categoría
-photos: PendingStore[PhotoBatch] = PendingStore()  # fotos esperando que confirme el medio de pago
-resent: PendingStore[tuple[bytes, str, str, str]] = PendingStore()  # foto ya registrada: ¿leerla igual?
-imports: PendingStore[StatementImport] = PendingStore()  # PDFs a medio revisar
+# Lo que espera un toque mío vive en Postgres (bot/pending.py): sobrevive a que el servidor se apague.
+pending: PendingStore[Draft] = PendingStore("draft")  # borradores esperando categoría
+photos: PendingStore[PhotoBatch] = PendingStore("photo")  # fotos esperando que confirme el medio de pago
+# Foto ya registrada: ¿leerla igual? Se guarda el file_id de Telegram (para volver a bajarla), no la foto.
+resent: PendingStore[tuple[str, str, str, str]] = PendingStore("resent")
+imports: PendingStore[StatementImport] = PendingStore("import")  # PDFs a medio revisar
 
 MAX_AUDIO_SECONDS = 120  # un gasto se dicta en segundos; más largo casi seguro no es un gasto
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -172,13 +174,11 @@ async def connect_sheet(message: Message, command: CommandObject) -> None:
     """/conectar <link del Sheet>: el bot arma las pestañas y escribe todos mis movimientos."""
     if not allowed(message.from_user.id):
         return
-    settings = get_settings()
-    if not settings.google_service_account_file.exists():
-        await message.answer(
-            "😵 El bot no tiene configurada la cuenta de Google (falta el JSON de la cuenta de servicio)."
-        )
+    account = sheets.service_account(get_settings())
+    if not account:
+        await message.answer("😵 El bot no tiene configurada la cuenta de Google.")
         return
-    email = sheets.service_email(settings)
+    email = account["client_email"]  # con este correo hay que compartir el Sheet
     sheet_id = sheets.sheet_id_from(command.args or "")
     if not sheet_id:
         await message.answer(
@@ -344,13 +344,13 @@ async def on_photo(message: Message) -> None:
             return
         file_id, mime = message.document.file_id, message.document.mime_type
     image = (await message.bot.download(file_id)).read()  # solo en memoria; nunca se guarda
-    file_hash = hashlib.sha256(image).hexdigest()  # la huella sí: para detectar reenvíos (fase 4)
+    file_hash = hashlib.sha256(image).hexdigest()  # la huella sí: para detectar reenvíos
     uid = message.from_user.id
     async with session() as s:
         already = await repository.file_import_info(s, uid, file_hash)
     if already:
         # Antes de gastar cuota de visión: esta misma foto ya pasó por el bot.
-        resend_id = resent.add(uid, (image, mime, message.caption or "", file_hash))
+        resend_id = await resent.add(uid, (file_id, mime, message.caption or "", file_hash))
         count, when = already
         await message.answer(
             f"📷 Esta misma foto ya la registraste el {when:%d/%m} ({count} movimiento{'s' if count > 1 else ''}).",
@@ -388,7 +388,7 @@ async def _read_photo(message: Message, uid: int, image: bytes, mime: str, capti
         await message.answer("📷 No encontré una boleta ni movimientos en la imagen.")
         return
     # Primero confirmo el medio de pago de TODA la foto (un toque); después, la categoría de cada movimiento.
-    batch_id = photos.add(uid, PhotoBatch(drafts))
+    batch_id = await photos.add(uid, PhotoBatch(drafts))
     await message.answer(photo_summary(drafts), reply_markup=photo_confirm_keyboard(batch_id, drafts))
 
 
@@ -396,7 +396,7 @@ async def _send_drafts(message: Message, user_id: int, drafts: list[Draft], cats
     """Una tarjeta con botones de categoría por cada borrador. `message` es el chat donde se responde."""
     suggester = CategorySuggester(history)
     for d in drafts:
-        pending_id = pending.add(user_id, d)
+        pending_id = await pending.add(user_id, d)
         text, markup = _card_text(d), _category_markup(pending_id, d, cats, suggester)
         try:
             await message.answer(text, reply_markup=markup)
@@ -437,7 +437,7 @@ def _category_markup(pending_id: str, draft: Draft, cats: list[Category], sugges
 
 
 async def _get(callback: CallbackQuery, pending_id: str):
-    item = pending.get(pending_id, callback.from_user.id)
+    item = await pending.get(pending_id, callback.from_user.id)
     if item is None:
         await callback.answer("Este borrador expiró. Vuelve a mandar el mensaje.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -474,7 +474,7 @@ async def on_category(callback: CallbackQuery) -> None:
                 return
         s.add_all(_to_transactions(draft, uid, cat.id, methods))
     sheets_sync.schedule(uid)
-    pending.pop(pending_id)
+    await pending.pop(pending_id)
     await callback.message.edit_text(f"{card(item.value)}\n\n✅ Guardado · <b>{escape(cat.name)}</b>")
     await callback.answer("Guardado")
 
@@ -534,6 +534,7 @@ async def on_method(callback: CallbackQuery) -> None:
             item.value.currency = method.default_currency  # "lidl 14.60" + BCP → soles
         cats = await repository.categories(s, callback.from_user.id)
         history = await repository.category_history(s, callback.from_user.id)
+    await pending.save(pending_id, item.value)
     markup = _category_markup(pending_id, item.value, cats, CategorySuggester(history))
     await callback.message.edit_text(_card_text(item.value), reply_markup=markup)
     await callback.answer()
@@ -557,7 +558,7 @@ async def on_back(callback: CallbackQuery) -> None:
 
 
 async def _get_batch(callback: CallbackQuery, batch_id: str) -> PhotoBatch | None:
-    item = photos.get(batch_id, callback.from_user.id)
+    item = await photos.get(batch_id, callback.from_user.id)
     if item is None:
         await callback.answer("Esta foto expiró. Vuelve a mandarla.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -567,7 +568,7 @@ async def _get_batch(callback: CallbackQuery, batch_id: str) -> PhotoBatch | Non
 
 async def _release_batch(callback: CallbackQuery, batch_id: str, batch: PhotoBatch) -> None:
     """Medio confirmado: cierro la pregunta de la foto y mando la tarjeta de cada movimiento."""
-    photos.pop(batch_id)
+    await photos.pop(batch_id)
     await callback.message.edit_text(photo_summary(batch.drafts, PHOTO_CONFIRMED))
     _, cats, history = await _context(callback.from_user.id)
     await _send_drafts(callback.message, callback.from_user.id, batch.drafts, cats, history)
@@ -625,7 +626,7 @@ async def on_photo_back(callback: CallbackQuery) -> None:
 async def on_photo_discard(callback: CallbackQuery) -> None:
     _, batch_id = callback.data.split("|")
     if batch := await _get_batch(callback, batch_id):
-        photos.pop(batch_id)
+        await photos.pop(batch_id)
         await callback.message.edit_text(f"<s>{photo_summary(batch.drafts, tail='')}</s>\n\n❌ Foto descartada")
         await callback.answer()
 
@@ -636,7 +637,7 @@ async def on_discard(callback: CallbackQuery) -> None:
     item = await _get(callback, pending_id)
     if item is None:
         return
-    pending.pop(pending_id)
+    await pending.pop(pending_id)
     await callback.message.edit_text(f"<s>{card(item.value)}</s>\n\n❌ Descartado")
     await callback.answer()
 
@@ -647,8 +648,8 @@ async def on_discard(callback: CallbackQuery) -> None:
 @router.callback_query(F.data.startswith("rr|") | F.data.startswith("rx|"))
 async def on_resent_photo(callback: CallbackQuery) -> None:
     action, resend_id = callback.data.split("|")
-    item = resent.get(resend_id, callback.from_user.id)
-    resent.pop(resend_id)
+    item = await resent.get(resend_id, callback.from_user.id)
+    await resent.pop(resend_id)
     if item is None:
         await callback.answer("Expiró. Vuelve a mandar la foto.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -658,10 +659,12 @@ async def on_resent_photo(callback: CallbackQuery) -> None:
         await callback.message.edit_text(callback.message.html_text + "\n\n👍 No la leo.")
         return
     await callback.message.edit_reply_markup(reply_markup=None)
-    await _read_photo(callback.message, callback.from_user.id, *item.value)
+    file_id, mime, caption, file_hash = item.value
+    image = (await callback.bot.download(file_id)).read()  # Telegram guarda la foto: se vuelve a bajar
+    await _read_photo(callback.message, callback.from_user.id, image, mime, caption, file_hash)
 
 
-# ── Estados de cuenta en PDF (fases 3 y 4) ───────────────────────────────────────────────
+# ── Estados de cuenta en PDF ──────────────────────────────────────────────────────────────
 
 
 @router.message(F.document & (F.document.mime_type == "application/pdf"))
@@ -714,7 +717,7 @@ async def on_pdf(message: Message) -> None:
     classifier = Classifier(cats, CategorySuggester(history), get_settings().own_name_list)
     plan = plan_import(statement, method, existing, classifier, file_hash)
     plan.already = already
-    import_id = imports.add(uid, plan)
+    import_id = await imports.add(uid, plan)
     await _show_stage(message, uid, import_id, plan, edit=False)
 
 
@@ -747,7 +750,7 @@ async def _show_stage(message: Message, uid: int, import_id: str, plan: Statemen
         text, pages = report_text(plan)
         markup = report_keyboard(import_id, plan, pages)
         if markup is None:
-            imports.pop(import_id)  # todo cuadra y no hay nada que importar: fin
+            await imports.pop(import_id)  # todo cuadra y no hay nada que importar: fin
     elif plan.stage == "dups" and plan.one_by_one:
         async with session() as s:
             names = {m.id: m.name for m in await repository.payment_methods(s, uid)}
@@ -766,6 +769,8 @@ async def _show_stage(message: Message, uid: int, import_id: str, plan: Statemen
     else:
         await _finish_import(message, uid, import_id, plan)
         return
+    if markup is not None:
+        await imports.save(import_id, plan)  # todos los botones de un PDF pasan por aquí: se guarda el avance
     if edit:
         await message.edit_text(text, reply_markup=markup)
     else:
@@ -783,7 +788,7 @@ async def _next_stage(callback: CallbackQuery, import_id: str, plan: StatementIm
 
 
 async def _finish_import(message: Message, uid: int, import_id: str, plan: StatementImport) -> None:
-    imports.pop(import_id)
+    await imports.pop(import_id)
     parts = [f"✅ <b>{escape(plan.statement.bank)}</b>: guardé {plan.saved}"]
     if plan.skipped:
         parts.append(f"{plan.skipped} ya estaban anotados")
@@ -796,7 +801,7 @@ async def _finish_import(message: Message, uid: int, import_id: str, plan: State
 
 
 async def _get_import(callback: CallbackQuery, import_id: str) -> StatementImport | None:
-    item = imports.get(import_id, callback.from_user.id)
+    item = await imports.get(import_id, callback.from_user.id)
     if item is None:
         await callback.answer("Esta importación expiró o ya terminó. Vuelve a mandar el PDF.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -827,7 +832,7 @@ async def on_import_report(callback: CallbackQuery) -> None:
         return
     await callback.answer()
     if action == "no":
-        imports.pop(import_id)
+        await imports.pop(import_id)
         await callback.message.edit_reply_markup(reply_markup=None)
         await callback.message.answer("👍 Solo verificación: no guardé nada.")
         return
@@ -950,7 +955,7 @@ async def on_import_starred(callback: CallbackQuery) -> None:
 async def on_import_cancel(callback: CallbackQuery) -> None:
     _, import_id = callback.data.split("|")
     if plan := await _get_import(callback, import_id):
-        imports.pop(import_id)
+        await imports.pop(import_id)
         extra = f" Ya había guardado {plan.saved}: /deshacer los borra." if plan.saved else " No guardé nada."
         await callback.message.edit_text(f"❌ Importación de {escape(plan.statement.bank)} cancelada.{extra}")
         await callback.answer()

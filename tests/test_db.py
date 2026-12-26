@@ -213,7 +213,7 @@ async def press(message: FakeMessage, label: str) -> None:
 def test_pdf_import_flow(monkeypatch):
     if not BNP_PDF.exists():
         pytest.skip("muestra privada no disponible")
-    from finora.bot import handlers
+    from finora.bot import handlers, pending
     from finora.config import get_settings
 
     monkeypatch.setattr(handlers, "allowed", lambda uid: True)
@@ -230,6 +230,7 @@ def test_pdf_import_flow(monkeypatch):
 
     async def scenario(factory):
         monkeypatch.setattr(handlers, "session", lambda: factory())
+        monkeypatch.setattr(pending, "_session", lambda: factory())  # los borradores, en la base de prueba
         chat: list[FakeMessage] = []
         user_msg = FakeMessage(chat, USER, files, document=document)
 
@@ -274,7 +275,7 @@ def test_pdf_import_flow(monkeypatch):
         async with factory() as s:
             old = await s.scalar(select(Transaction).where(Transaction.source == "pdf").limit(1))
         twin = Draft("Comisión", abs(old.amount), "EUR", old.date, payment_method="BNP Paribas", source="text")
-        pid = handlers.pending.add(USER, twin)
+        pid = await handlers.pending.add(USER, twin)
         card_msg = FakeMessage(chat, 0, files)
         card_msg.reply_markup = handlers._category_markup(pid, twin, *await _cats_and_suggester(factory))
         await press(card_msg, "Groceries")
@@ -327,3 +328,158 @@ def test_sheet_rows():
         ("Spotify", -9.99, "ago–sep 2026"),
         ("Netflix", -9.99, "jul–ago 2026"),
     ]
+
+
+def test_pending_store_survives_restart(monkeypatch):
+    """Los borradores viven en Postgres: otro objeto PendingStore (= el servidor reiniciado) los ve."""
+    from sqlalchemy import text, update
+
+    from finora.bot import pending
+    from finora.db.models import PendingItem
+
+    async def scenario(factory):
+        monkeypatch.setattr(pending, "_session", lambda: factory())
+        draft = Draft("Lidl", Decimal("14.60"), "EUR", dt.date(2026, 12, 20), payment_method="N26")
+        pid = await pending.PendingStore("draft").add(USER, draft)
+
+        after_restart = pending.PendingStore("draft")
+        item = await after_restart.get(pid, USER)
+        assert item.value == draft and item.user_id == USER
+        assert await after_restart.get(pid, 999) is None  # nadie toca borradores ajenos
+        assert await pending.PendingStore("photo").get(pid, USER) is None  # ni con el tipo equivocado
+
+        item.value.payment_method = "BCP"  # un cambio en un handler solo vale si se guarda
+        await after_restart.save(pid, item.value)
+        assert (await after_restart.get(pid, USER)).value.payment_method == "BCP"
+
+        async with factory() as s, s.begin():  # alguien cambia los datos sin conocer la clave
+            await s.execute(update(PendingItem).values(data=PendingItem.data.op("||")(b"x")))
+        assert await after_restart.get(pid, USER) is None
+
+        old = await after_restart.add(USER, draft)
+        async with factory() as s, s.begin():  # hace 25 h
+            await s.execute(
+                update(PendingItem).where(PendingItem.id == old).values(created_at=text("now() - interval '25 hours'"))
+            )
+        assert await after_restart.get(old, USER) is None  # expiró
+        await after_restart.add(USER, draft)  # cada add limpia lo viejo
+        async with factory() as s:
+            assert await s.get(PendingItem, old) is None
+
+        await after_restart.pop(pid)
+        assert await after_restart.get(pid, USER) is None
+
+    run(scenario)
+
+
+def test_webhook_end_to_end(monkeypatch):
+    """Producción: el servidor registra su URL en Telegram; un mensaje entra por POST /telegram y sale
+    la tarjeta; el toque lo guarda y sincroniza el Sheet; uno repetido se ignora; sin el secreto, 401."""
+    import asyncio
+    import datetime as _dt
+
+    from aiogram.client.session.base import BaseSession
+    from aiogram.methods import SendMessage, SetWebhook
+    from aiogram.types import Message
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from finora.bot import app, handlers, pending
+    from finora.config import Settings
+
+    sent: list = []
+
+    class FakeTelegram(BaseSession):
+        """Responde como la API de Telegram, sin red: guarda lo que el bot le pide."""
+
+        async def make_request(self, bot, method, timeout=None):
+            sent.append(method)
+            if isinstance(method, SendMessage):
+                data = {
+                    "message_id": len(sent),
+                    "date": 0,
+                    "chat": {"id": USER, "type": "private"},
+                    "text": method.text,
+                }
+                return Message.model_validate(data, context={"bot": bot})
+            return True
+
+        async def stream_content(self, *args, **kwargs):
+            yield b""
+
+        async def close(self):
+            pass
+
+    async def until(condition):
+        """El bot responde a Telegram al momento y atiende el mensaje en segundo plano: lo espero."""
+        async with asyncio.timeout(10):
+            while not condition():
+                await asyncio.sleep(0.01)
+
+    synced: list[int] = []
+
+    async def fake_sync(user_id, *args, **kwargs):
+        synced.append(user_id)
+        return 1
+
+    settings = Settings(
+        telegram_bot_token="123:abc",
+        allowed_user_ids=str(USER),
+        render_external_url="https://finora.example",
+        _env_file=None,
+    )
+    monkeypatch.setattr(handlers, "allowed", lambda uid: True)
+    monkeypatch.setattr(handlers.sheets_sync, "sync_user", fake_sync)
+    monkeypatch.setattr(handlers.sheets_sync, "DELAY_SECONDS", 0)
+
+    def update(update_id: int, **body) -> dict:
+        return {"update_id": update_id, **body}
+
+    user = {"id": USER, "is_bot": False, "first_name": "Demo"}
+    chat = {"id": USER, "type": "private"}
+    text_msg = update(1, message={"message_id": 10, "date": 0, "chat": chat, "from": user, "text": "lidl 14.60"})
+    headers = {"X-Telegram-Bot-Api-Secret-Token": app.webhook_secret(settings)}
+
+    async def scenario(factory):
+        for module, name in ((handlers, "session"), (pending, "_session"), (app, "_session")):
+            monkeypatch.setattr(module, name, lambda: factory())
+        bot = app.make_bot(settings)
+        bot.session = FakeTelegram()
+        web_app = app.make_web_app(bot, app.make_dispatcher(webhook=True), settings)
+        async with TestClient(TestServer(web_app)) as client:
+            hook = next(m for m in sent if isinstance(m, SetWebhook))  # se registró solo al arrancar
+            assert hook.url == "https://finora.example/telegram" and hook.secret_token == app.webhook_secret(settings)
+            assert (await client.get("/health")).status == 200
+            assert (await client.post(app.WEBHOOK_PATH, json=text_msg)).status == 401  # sin secreto
+
+            assert (await client.post(app.WEBHOOK_PATH, json=text_msg, headers=headers)).status == 200
+            await until(lambda: isinstance(sent[-1], SendMessage))
+            card = sent[-1]
+            assert "Lidl" in card.text and "¿Categoría?" in card.text
+            button = card.reply_markup.inline_keyboard[0][0].callback_data
+            assert button.startswith("c|")
+
+            calls = len(sent)
+            assert (await client.post(app.WEBHOOK_PATH, json=text_msg, headers=headers)).status == 200
+            await asyncio.sleep(0.3)
+            assert len(sent) == calls  # el mismo update_id otra vez: ignorado
+
+            tap = update(
+                2,
+                callback_query={
+                    "id": "q1",
+                    "from": user,
+                    "chat_instance": "1",
+                    "data": button,
+                    "message": {"message_id": 11, "date": 1766500000, "chat": chat, "text": card.text},
+                },
+            )
+            assert (await client.post(app.WEBHOOK_PATH, json=tap, headers=headers)).status == 200
+            # Editó la tarjeta y sincronizó el Sheet (sin orden fijo: el Sheet va en otra tarea).
+            await until(lambda: any("✅ Guardado" in (getattr(m, "text", None) or "") for m in sent[calls:]))
+            await until(lambda: synced == [USER])
+
+        async with factory() as s:
+            saved = await s.scalar(select(Transaction).where(Transaction.user_id == USER))
+        assert saved.description == "Lidl" and saved.amount == Decimal("-14.60") and saved.date <= _dt.date.today()
+
+    run(scenario)

@@ -8,7 +8,7 @@ Orden de preferencia:
 3. La que propuso el LLM, si el mensaje pasó por él.
 4. Ninguna: se muestran los botones sin ⭐.
 
-En el spike de la fase 0, los pasos 1 y 2 acertaron el 82 % de las veces cuando había historial.
+Medido con mi historial (bitácora de la fase 0), los pasos 1 y 2 acertaron el 82 % de las veces cuando había historial.
 """
 
 import re

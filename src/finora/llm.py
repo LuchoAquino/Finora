@@ -14,8 +14,8 @@ Tres entradas, un mismo final:
     audio ──▶ transcribe() (Whisper) ─▶ extract()       ├─▶ _to_draft() ─▶ list[Draft]
     foto  ──▶ extract_image() (modelo con visión) ─────┘
 
-LiteLLM da la misma interfaz para Groq, Gemini, OpenAI…: cambiar de proveedor es cambiar
-el nombre del modelo en .env, sin tocar código.
+Groq y Gemini se llaman con `finora.llm_client` (sus APIs compatibles con OpenAI): cambiar de
+modelo es cambiar el nombre en .env, sin tocar código.
 """
 
 import asyncio
@@ -29,6 +29,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from finora import llm_client
 from finora.config import Settings
 from finora.parsing import Draft, find_method, normalize
 
@@ -177,20 +178,6 @@ def _prompt(template: str, methods: dict[str, str], categories: list[str], today
 # ── Llamadas a los modelos ──────────────────────────────────────────────────────────────
 
 
-def _api_key(settings: Settings, model: str) -> str | None:
-    secret = settings.groq_api_key if model.startswith("groq/") else settings.gemini_api_key
-    return secret.get_secret_value() if secret else None
-
-
-def _litellm():
-    # Import diferido: LiteLLM tarda varios segundos en cargarse, y así el bot arranca rápido
-    # y solo lo paga la primera vez que un mensaje necesita el LLM.
-    import litellm
-
-    litellm.suppress_debug_info = True
-    return litellm
-
-
 # Si Groq dice "Please try again in 17.4s" (límite POR MINUTO), vale la pena esperar: es más rápido
 # que Gemini. Si pide más que esto, es el límite POR DÍA y se pasa directo al respaldo.
 # (Una foto descuenta ~2.060 tokens de 7.000 por minuto: la espera puede llegar a casi un minuto.)
@@ -201,7 +188,7 @@ RETRY_AFTER = re.compile(r"try again in (?:(\d+)m)?(\d+(?:\.\d+)?)s")
 
 def retry_after_seconds(error: Exception) -> float | None:
     """Los segundos que pide esperar un error de límite de Groq, o None si no es ese error."""
-    if type(error).__name__ != "RateLimitError" or not (m := RETRY_AFTER.search(str(error))):
+    if not isinstance(error, llm_client.RateLimitError) or not (m := RETRY_AFTER.search(str(error))):
         return None
     return int(m[1] or 0) * 60 + float(m[2])
 
@@ -213,15 +200,8 @@ async def _complete[T: BaseModel](
     for model in models:
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             try:
-                response = await _litellm().acompletion(
-                    model=model,
-                    messages=messages,
-                    response_format=schema,  # LiteLLM lo convierte en "json_schema" para el proveedor
-                    api_key=_api_key(settings, model),
-                    temperature=0,
-                    timeout=45,
-                )
-                return schema.model_validate_json(response.choices[0].message.content)
+                content = await llm_client.chat_json(model, messages, schema, settings, timeout=45)
+                return schema.model_validate_json(content)
             except Exception as e:  # cuota, red, JSON inválido (ValidationError)…: probar el siguiente
                 log.warning("LLM %s falló: %s: %s", model, type(e).__name__, str(e)[:200])
                 wait = retry_after_seconds(e)
@@ -237,14 +217,8 @@ async def transcribe(audio: bytes, filename: str, settings: Settings) -> str:
     """Audio (la nota de voz .ogg de Telegram) → texto, con Whisper en Groq."""
     for model in (settings.llm_audio_model, settings.llm_audio_fallback_model):
         try:
-            response = await _litellm().atranscription(
-                model=model,
-                file=(filename, audio),
-                prompt=WHISPER_HINT,
-                api_key=_api_key(settings, model),
-                timeout=45,
-            )
-            return response.text.strip()
+            text = await llm_client.transcription(model, audio, filename, WHISPER_HINT, settings, timeout=45)
+            return text.strip()
         except Exception as e:
             log.warning("Whisper %s falló: %s: %s", model, type(e).__name__, str(e)[:200])
     raise LLMUnavailable

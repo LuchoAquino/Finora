@@ -1,10 +1,15 @@
-"""Las 4 tablas de Finora (plan §5). Cada clase es una tabla y cada atributo una columna.
+"""Las 4 tablas de Finora (docs/plan.md §4). Cada clase es una tabla y cada atributo una columna.
 
     users ─┬─< payment_methods
            ├─< categories
            └─< transactions >── payment_methods, categories
 
 Borrar un usuario borra en cascada todo lo suyo (`/borrar`).
+
+Más 2 tablas de trabajo del bot, que no son datos de finanzas:
+- `pending`: lo que espera un toque mío (borradores, fotos, PDFs a medio revisar). En Render
+  la memoria se borra cuando el servidor se apaga, así que viven aquí. Se borran a las 24 h.
+- `processed_updates`: los mensajes de Telegram ya atendidos, para no atender dos veces uno reenviado.
 """
 
 import datetime as dt
@@ -18,6 +23,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    LargeBinary,
     Numeric,
     SmallInteger,
     String,
@@ -110,3 +116,26 @@ class Transaction(Base):
 
     category: Mapped[Category] = relationship()
     payment_method: Mapped[PaymentMethod | None] = relationship()
+
+
+class PendingItem(Base):
+    """Un borrador u otra cosa que espera un toque mío. `data` es el objeto serializado y firmado
+    (ver bot/pending.py). Sin clave foránea a `users`: puede existir antes que el usuario."""
+
+    __tablename__ = "pending"
+    __table_args__ = (Index("ix_pending_created", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True)  # el id corto de los botones
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # draft / photo / resent / import
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProcessedUpdate(Base):
+    """Un mensaje (update) de Telegram que ya empecé a atender."""
+
+    __tablename__ = "processed_updates"
+
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

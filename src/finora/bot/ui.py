@@ -368,7 +368,7 @@ def starred_keyboard(import_id: str, page: int, total: int, count: int) -> Inlin
 
 
 def duplicate_warning(draft: Draft, existing: Transaction, method: str | None) -> str:
-    """Texto + borrador: la pregunta de duplicado al guardar un texto, audio o foto (fase 4)."""
+    """Texto + borrador: la pregunta de duplicado al guardar un texto, audio o foto."""
     return (
         f"{card(draft)}\n\n🔁 <b>Este pago parece que ya lo registraste:</b>\n"
         f"• {escape(existing.description)} · {money(existing.amount, existing.currency)}"

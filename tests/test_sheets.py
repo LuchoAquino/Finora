@@ -44,7 +44,6 @@ def test_localize_formulas_for_comma_decimal_sheets():
 def test_connect_command_messages(monkeypatch):
     """/conectar sin link → instrucciones con el correo; sin acceso → pide compartirlo. Sin Google ni base."""
     import asyncio
-    from pathlib import Path
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -55,8 +54,9 @@ def test_connect_command_messages(monkeypatch):
         raise sheets.SheetAccessError("403")
 
     monkeypatch.setattr(handlers, "allowed", lambda uid: True)
-    monkeypatch.setattr(handlers, "get_settings", lambda: SimpleNamespace(google_service_account_file=Path(__file__)))
-    monkeypatch.setattr(handlers.sheets, "service_email", lambda settings: "bot@demo.iam.gserviceaccount.com")
+    monkeypatch.setattr(
+        handlers.sheets, "service_account", lambda settings: {"client_email": "bot@demo.iam.gserviceaccount.com"}
+    )
     monkeypatch.setattr(handlers.sheets_sync, "sync_user", no_access)
     said: list[str] = []
     msg = SimpleNamespace(
@@ -95,3 +95,24 @@ def test_sync_is_debounced(monkeypatch):
 
     asyncio.run(scenario())
     assert sorted(calls) == [7, 8]
+
+
+def test_service_account_from_env_or_file(tmp_path):
+    """En Render llega en base64 por una variable; en mi PC, como archivo. Sin ninguna: None."""
+    import base64
+    import json
+
+    from finora.config import Settings
+    from finora.sheets import service_account
+
+    info = {"client_email": "bot@demo.iam.gserviceaccount.com"}
+    path = tmp_path / "cuenta.json"
+    settings = Settings(_env_file=None, google_service_account_file=path)
+    assert service_account(settings) is None
+    path.write_text(json.dumps(info))
+    assert service_account(settings) == info
+    encoded = base64.b64encode(json.dumps(info).encode()).decode()
+    settings = Settings(
+        _env_file=None, google_service_account_file=tmp_path / "no", google_service_account_base64=encoded
+    )
+    assert service_account(settings) == info

@@ -1,4 +1,4 @@
-"""La regla de duplicados (plan §6): mismo monto y moneda, ±3 días, mismo medio o uno vacío."""
+"""La regla de duplicados (docs/plan.md §4): mismo monto y moneda, ±3 días, mismo medio o uno vacío."""
 
 import datetime as dt
 from dataclasses import dataclass

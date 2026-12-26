@@ -81,7 +81,7 @@ def rows(page: pymupdf.Page, tolerance: float = 3) -> list[list[tuple]]:
 
 
 def last4(text: str) -> str | None:
-    """Los últimos 4 dígitos de un número de tarjeta enmascarado: "416598******1357" → "1357"."""
+    """Los últimos 4 dígitos de un número de tarjeta enmascarado: "400000******4321" → "4321"."""
     m = re.search(r"\d{0,6}[*X#]{4,}(\d{4})\b", text)  # tiene que estar enmascarado: un IBAN no cuenta
     return m.group(1) if m else None
 

@@ -1,4 +1,4 @@
-"""Fase 0: comprueba que cada servicio externo responde con la configuración de `.env`.
+"""Comprueba que cada servicio externo responde con la configuración de `.env`.
 
 Uso: `make check`. Cada comprobación es independiente: si falta una clave se marca
 como "sin configurar" y se sigue con la siguiente. Nunca imprime secretos.

@@ -10,6 +10,7 @@ from decimal import Decimal
 from finora import llm
 from finora.config import Settings
 from finora.llm import ImageExtraction, ImageMovement, extract_image, resolve_image_method
+from finora.llm_client import RateLimitError
 from finora.parsing import find_method
 
 METHODS = {"N26": "EUR", "BNP Paribas": "EUR", "BCP": "PEN", "BCP Crédito": "PEN", "Efectivo": "EUR"}
@@ -98,10 +99,6 @@ def test_bank_screenshot_keeps_every_row(monkeypatch):
 
 def test_other_images_give_nothing(monkeypatch):
     assert run_image(monkeypatch, ImageExtraction(image_type="other", movements=[movement()])) == []
-
-
-class RateLimitError(Exception):  # mismo nombre que el error de LiteLLM
-    pass
 
 
 def test_retry_after_reads_groq_wait():

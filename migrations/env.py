@@ -14,7 +14,8 @@ from finora.config import get_settings
 from finora.db.models import Base
 
 config = context.config
-config.set_main_option("sqlalchemy.url", get_settings().database_url)
+# "%" se duplica: el archivo de configuración de Alembic lo trata como carácter especial.
+config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 

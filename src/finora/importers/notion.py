@@ -67,7 +67,7 @@ def read_csv(path: Path) -> list[NotionExpense]:
 # ── Emparejar transferencias ─────────────────────────────────────────────────────────────
 
 TRANSFER_CATEGORIES = {"Abono -> Tarjeta", "Credit card payments"}
-CREDIT_CARD_CLOSING_DAY = {"BCP Crédito": 10}  # verificado con los cronogramas oficiales (fase 0)
+CREDIT_CARD_CLOSING_DAY = {"BCP Crédito": 10}  # verificado con los cronogramas oficiales
 
 
 def pair_transfers(rows: list[NotionExpense], max_days: int = 3) -> dict[int, uuid.UUID]:

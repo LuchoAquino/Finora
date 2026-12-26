@@ -1,4 +1,4 @@
-"""¿Este movimiento ya lo registré? (plan §6, fase 4)
+"""¿Este movimiento ya lo registré? (docs/plan.md §4)
 
 Regla: **mismo monto (con signo) y moneda, fecha a ±3 días, y mismo medio de pago o uno de los dos
 vacío.** El ±3 es porque el banco registra un pago 1-3 días después de la boleta.

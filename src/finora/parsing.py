@@ -36,9 +36,9 @@ class Draft:
     currency_explicit: bool = False  # True si el mensaje dijo la moneda ("soles", "€")
     raw_text: str = ""
     source: str = "text"  # text / audio / photo
-    file_hash: str | None = None  # sha256 de la foto: para detectar reenvíos (fase 4)
+    file_hash: str | None = None  # sha256 de la foto: para detectar reenvíos
     method_hint: str | None = None  # foto: por qué se eligió el medio ("la imagen dice ****1234")
-    duplicate_checked: bool = False  # True si ya pasó por la pregunta de duplicados (fase 4)
+    duplicate_checked: bool = False  # True si ya pasó por la pregunta de duplicados
 
     @property
     def signed_amount(self) -> Decimal:

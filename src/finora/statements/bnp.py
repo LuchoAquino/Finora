@@ -50,7 +50,7 @@ def describe(raw: str) -> str:
     if m := re.match(r"PRLV SEPA (.+?)(?: ECH/| ID EMETTEUR|$)", raw):
         return titlecase(m[1].strip())
     if m := re.search(r"(?:CARTE \S+ )?DU \d{6} (.+)", raw):
-        # Fuera las referencias ("PAYLI2441535/") y el monto repetido ("2,00EUR").
+        # Fuera las referencias ("PAYLI0000000/") y el monto repetido ("2,00EUR").
         merchant = [w for w in m[1].split() if not re.search(r"\d{5,}|\d,\d{2}EUR", w)]
         return titlecase(" ".join(merchant).rstrip("/"))
     if raw.startswith("*COMMISSIONS") or "COTISATION" in raw:

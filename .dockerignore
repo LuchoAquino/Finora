@@ -1,0 +1,8 @@
+# Lista de PERMITIDOS: se ignora todo y solo entra lo necesario para el bot. Así ningún archivo
+# privado nuevo (data/private, secrets/, .env, PDFs, fotos) puede colarse en la imagen por olvido.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+**/__pycache__

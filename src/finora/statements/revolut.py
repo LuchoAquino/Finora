@@ -7,7 +7,7 @@ Los montos vienen SIN signo, en dos columnas (sortant / entrant) seguidos del sa
     3,17€                       ← monto
     24,83€                      ← saldo después del movimiento
     À : Cafetería Central …        ← detalles (contraparte, tarjeta)
-    Carte : 416598******1357
+    Carte : 400000******4321
 
 El signo sale del saldo corrido: si saldo anterior − monto = saldo nuevo, salió dinero.
 Así no hace falta saber en qué columna está, y cada movimiento queda verificado uno a uno.

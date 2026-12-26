@@ -1,4 +1,4 @@
-"""Google Sheets: la vista de mis movimientos, con las mismas columnas que Notion (plan §9).
+"""Google Sheets: la vista de mis movimientos, con las mismas columnas que Notion.
 
 **Postgres es la verdad y el Sheet es una vista.** El bot reescribe la pestaña Movimientos
 completa en cada sincronización, en vez de editar fila por fila. Son ~700 filas, una sola
@@ -19,6 +19,7 @@ como gasto ni ingreso: la lista está en Config y las fórmulas las excluyen.
 Este módulo es síncrono (gspread). El bot lo llama con `asyncio.to_thread` (ver sheets_sync.py).
 """
 
+import base64
 import datetime as dt
 import json
 import re
@@ -91,9 +92,13 @@ def sheet_id_from(text: str) -> str | None:
     return text if re.fullmatch(r"[A-Za-z0-9_-]{30,}", text) else None
 
 
-def service_email(settings: Settings) -> str:
-    """El correo con el que hay que compartir el Sheet (Editor)."""
-    return json.loads(settings.google_service_account_file.read_text())["client_email"]
+def service_account(settings: Settings) -> dict | None:
+    """La cuenta de servicio de Google: de la variable en base64 (Render) o del archivo JSON (mi PC)."""
+    if settings.google_service_account_base64:
+        return json.loads(base64.b64decode(settings.google_service_account_base64.get_secret_value()))
+    if settings.google_service_account_file.exists():
+        return json.loads(settings.google_service_account_file.read_text())
+    return None
 
 
 def billing_cycle(closing: dt.date | None) -> str:
@@ -137,7 +142,7 @@ def to_row(
 def open_sheet(settings: Settings, sheet_id: str):
     import gspread
 
-    client = gspread.service_account(filename=settings.google_service_account_file)
+    client = gspread.service_account_from_dict(service_account(settings))
     try:
         return client.open_by_key(sheet_id)
     except (gspread.exceptions.SpreadsheetNotFound, gspread.exceptions.APIError, PermissionError) as e:

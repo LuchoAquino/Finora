@@ -1,20 +1,34 @@
 # Finora
 
-Bot de Telegram para mis finanzas personales. Le mandas tus gastos por **texto, audio, foto de una boleta o el PDF del estado de cuenta**. Extrae los movimientos, te pregunta la categoría y si es un posible duplicado, y los guarda en Postgres y en tu Google Sheets.
+[![CI](https://github.com/LuchoAquino/finora/actions/workflows/ci.yml/badge.svg)](https://github.com/LuchoAquino/finora/actions/workflows/ci.yml)
 
-> 🚧 En construcción: fase 5 (Google Sheets). Ya funcionan texto, notas de voz, fotos, PDFs de estados de cuenta (verificación y duplicados). Plan: [docs/plans/2026-12-finora-v1.md](docs/plans/2026-12-finora-v1.md) · Bitácora: [docs/bitacora/](docs/bitacora/)
+Bot de Telegram para finanzas personales. Le mandas un gasto por **texto, audio, foto de una boleta o el PDF del banco**. Extrae los movimientos, te pregunta la categoría y si es un posible duplicado, y los guarda en Postgres y en tu Google Sheet.
 
-## Desarrollo
+| Le mandas | Cómo lo lee |
+|---|---|
+| ✍️ `lidl 14.60 n26` | Reglas, sin IA. Si el mensaje es complejo, un modelo de texto |
+| 🎙 Una nota de voz | Whisper, y después igual que el texto |
+| 📷 Una boleta o una captura del banco | Un modelo con visión transcribe; el código decide el total, la moneda y el medio de pago |
+| 📄 El estado de cuenta (BCP, N26, BNP Paribas, Revolut) | Un lector por banco, sin IA. Comprueba que los saldos cuadren y lo compara con lo que ya anotaste |
+
+**Cómo está hecho:** Python 3.12, aiogram, SQLAlchemy + Alembic, Postgres, Groq y Gemini, Docker, GitHub Actions, Render y Neon. Todo en planes gratis.
+
+## Probarlo en tu PC
 
 ```bash
-cp .env.example .env   # y rellena tus claves (ver docs/bitacora/fase-0.md)
+cp .env.example .env   # y rellena tus claves
 make install
-make up                # Postgres local en Docker
+make up                # Postgres en Docker
 make migrate           # crea las tablas
 make check             # comprueba Telegram, Groq, Gemini, Sheets y Postgres
-make import-notion     # importa tu historial de Notion (opcional)
-make bot               # arranca el bot en tu PC
+make bot               # arranca el bot
 make test
 ```
 
 `make help` lista todos los comandos.
+
+## Documentación
+
+- [Plan](docs/plan.md): qué se decidió, cómo está armado y qué falta.
+- [Bitácora](docs/bitacora/): qué se hizo en cada fase y por qué.
+- [Despliegue](docs/despliegue.md): paso a paso en Render y Neon.
