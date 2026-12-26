@@ -5,11 +5,12 @@
 2. Crea las tablas en Neon.
 3. Copia mis datos del Postgres local a Neon.
 
-Se puede repetir: si `secrets/prod.env` ya existe, lo usa; si Neon ya tiene usuarios, no copia nada.
+Se puede repetir: si `secrets/prod.env` ya está completo, lo usa; si Neon ya tiene usuarios, no copia nada.
 """
 
 import base64
 import os
+import re
 import subprocess
 import sys
 from getpass import getpass
@@ -36,17 +37,24 @@ CHECK = """
 """
 
 
+def neon_url(pasted: str) -> str:
+    """Saca la URL de lo que se copie en Neon: sola, dentro de `psql '…'` o como `DATABASE_URL=…`."""
+    found = re.search(r"postgres(?:ql)?://[^\s'\"]+", pasted)
+    if not found or ".neon.tech" not in found[0]:
+        raise SystemExit("Eso no parece una URL de Neon (postgresql://…neon.tech/…)")
+    if "*" in found[0]:
+        raise SystemExit("La contraseña está tapada con ****: en Neon, toca 'Show password' o el botón de copiar")
+    # La del pooler es la misma con "-pooler" en el servidor; las migraciones necesitan la directa.
+    return found[0].replace("-pooler.", ".", 1)
+
+
 def write_prod_env() -> None:
     current = dotenv_values(LOCAL_ENV)
     if missing := [k for k in REQUIRED if not current.get(k)]:
         raise SystemExit(f"Faltan en {LOCAL_ENV}: {', '.join(missing)}")
     if not SERVICE_ACCOUNT.exists():
         raise SystemExit(f"Falta {SERVICE_ACCOUNT} (la cuenta de servicio de Google Sheets)")
-    url = getpass("Pega la URL de Neon y pulsa Enter (no se ve al pegar): ").strip().strip("'\"")
-    if not url.startswith(("postgresql://", "postgres://")) or ".neon.tech" not in url:
-        raise SystemExit("Eso no parece una URL de Neon (postgresql://…neon.tech/…)")
-    if "-pooler" in url:
-        raise SystemExit("Esa es la URL del pooler: en Neon, apaga 'Connection pooling' y copia la otra")
+    url = neon_url(getpass("Pega la URL de Neon y pulsa Enter (no se ve al pegar): "))
     values = {
         "DATABASE_URL": url,
         **{k: current[k] for k in REQUIRED},
@@ -54,8 +62,9 @@ def write_prod_env() -> None:
         # En base64 es una sola línea sin comillas ni saltos: se pega en Render sin que nada se rompa.
         "GOOGLE_SERVICE_ACCOUNT_BASE64": base64.b64encode(SERVICE_ACCOUNT.read_bytes()).decode(),
     }
-    fd = os.open(PROD_ENV, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # solo yo puedo leerlo
-    with os.fdopen(fd, "w") as f:
+    PROD_ENV.touch(mode=0o600)
+    PROD_ENV.chmod(0o600)  # solo yo puedo leerlo
+    with PROD_ENV.open("w") as f:
         f.writelines(f"{k}={v}\n" for k, v in values.items() if v)
     print(f"✅ {PROD_ENV} creado")
 
@@ -93,10 +102,12 @@ def copy_all(source: psycopg.Connection, target: psycopg.Connection) -> bool:
 def main() -> None:
     if os.environ.get("DATABASE_URL"):
         raise SystemExit("Tienes DATABASE_URL exportada en la terminal y le ganaría a los archivos: unset DATABASE_URL")
-    if PROD_ENV.exists():
-        print(f"{PROD_ENV} ya existe: lo uso tal cual")
-    else:
+    if not PROD_ENV.exists() or not PROD_ENV.read_text().strip():
         write_prod_env()
+    elif missing := [k for k in ["DATABASE_URL", *REQUIRED] if not dotenv_values(PROD_ENV).get(k)]:
+        raise SystemExit(f"A {PROD_ENV} le falta {', '.join(missing)}. Bórralo y repite: lo creo yo completo.")
+    else:
+        print(f"{PROD_ENV} ya está completo: lo uso tal cual")
 
     print("▶ Tablas en Neon")
     env = {**os.environ, "FINORA_ENV_FILE": str(PROD_ENV)}

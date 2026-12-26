@@ -6,7 +6,7 @@ El bot va en **Render** y la base en **Neon**, los dos en su plan gratis. Se hac
 
 1. Regístrate en <https://console.neon.tech> con el plan **Free**.
 2. Crea un proyecto: nombre `finora`, **Postgres 17**, región **AWS US East (Ohio)**. La región no se puede cambiar después.
-3. Toca **Connect** y **apaga "Connection pooling"**. Deja la página abierta: la URL `postgresql://…` se usa en el paso 2. Es una contraseña: no la compartas.
+3. En el *Dashboard* del proyecto, toca **Connect** y copia el texto `postgresql://…` con el botón de copiar. Se pega en el paso 2. Lleva la contraseña dentro: no la compartas.
 
 ## 2. Preparar los datos (en mi PC)
 
@@ -16,7 +16,15 @@ Para el bot (Ctrl+C en `make bot`) y ten Postgres arriba (`make up`). Lo que se 
 make prod-setup
 ```
 
-Pide la URL de Neon y hace tres cosas: crea `secrets/prod.env` con todas las variables, crea las tablas y copia los datos. Compara filas y sumas antes de confirmar.
+Pide la URL de Neon y hace tres cosas: crea `secrets/prod.env`, crea las tablas y copia los datos. Compara filas y sumas antes de confirmar.
+
+`secrets/prod.env` no se escribe a mano: el script copia las claves de `.env` y añade la URL de Neon.
+
+| Archivo | Para qué | ¿En GitHub? |
+|---|---|---|
+| `.env.example` | Plantilla sin valores | Sí |
+| `.env` | El bot en mi PC, con la base local | No |
+| `secrets/prod.env` | El bot en Render, con la base de Neon | No |
 
 ## 3. Render: el bot
 
