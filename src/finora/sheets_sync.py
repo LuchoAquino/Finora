@@ -1,13 +1,13 @@
-"""Sincronizar mi Sheet después de cada cambio, sin frenar al bot.
+"""Keeps my Sheet in sync after each change, without slowing the bot down.
 
-    guardo / borro algo ──▶ schedule(uid) ──(3 s sin más cambios)──▶ sync_user(uid) ──▶ Sheet
+    I save / delete something ──▶ schedule(uid) ──(3 s without more changes)──▶ sync_user(uid) ──▶ Sheet
 
-- **Agrupado (debounce):** importar un PDF o confirmar 10 tarjetas seguidas dispara UNA sola
-  escritura, no 10. Google permite ~60 escrituras por minuto y cada sincronización hace 2.
-- **En segundo plano:** gspread es síncrono, así que corre en un hilo (`asyncio.to_thread`).
-  El mensaje "✅ Guardado" llega al instante; el Sheet se actualiza unos segundos después.
-- **Si falla** (Google caído, me quitaron el acceso), queda en el log y no rompe nada: la
-  base de datos ya tiene el cambio y la próxima sincronización (o /sincronizar) lo pone al día.
+- **Grouped (debounce):** importing a PDF or confirming 10 cards in a row triggers ONE write, not
+  10. Google allows ~60 writes per minute and each sync makes 2.
+- **In the background:** gspread is synchronous, so it runs in a thread (`asyncio.to_thread`).
+  The "✅ Saved" message arrives instantly; the Sheet is updated a few seconds later.
+- **If it fails** (Google is down, access was removed), it goes to the log and breaks nothing: the
+  database already has the change, and the next sync (or /sync) brings the Sheet up to date.
 """
 
 import asyncio
@@ -23,8 +23,8 @@ _pending: dict[int, asyncio.Task] = {}
 
 
 async def sync_user(user_id: int, sheet_id: str | None = None, setup: bool = False) -> int | None:
-    """Reescribe el Sheet del usuario con lo que hay en la base. Devuelve cuántas filas escribió
-    (None si no tiene Sheet conectado). Con `setup=True` además crea/repara las pestañas."""
+    """Rewrites the user's Sheet with what is in the database. Returns how many rows it wrote (None if
+    no Sheet is connected). With `setup=True` it also creates/repairs the tabs."""
     async with async_session_factory()() as s:
         sheet_id = sheet_id or await repository.get_sheet(s, user_id)
         if not sheet_id:
@@ -34,7 +34,7 @@ async def sync_user(user_id: int, sheet_id: str | None = None, setup: bool = Fal
 
     def write() -> None:
         spreadsheet = sheets.open_sheet(get_settings(), sheet_id)
-        if setup:
+        if setup or sheets.needs_setup(spreadsheet):
             sheets.setup(spreadsheet, transfers)
         sheets.write_movements(spreadsheet, rows)
 
@@ -43,7 +43,7 @@ async def sync_user(user_id: int, sheet_id: str | None = None, setup: bool = Fal
 
 
 def schedule(user_id: int) -> None:
-    """Pide una sincronización en unos segundos. Si ya había una esperando, la reemplaza."""
+    """Asks for a sync in a few seconds. If one was already waiting, it replaces it."""
     if (task := _pending.get(user_id)) and not task.done():
         task.cancel()
     _pending[user_id] = asyncio.create_task(_later(user_id))
@@ -54,8 +54,8 @@ async def _later(user_id: int) -> None:
         await asyncio.sleep(DELAY_SECONDS)
         count = await sync_user(user_id)
         if count is not None:
-            log.info("Sheet sincronizado: %d movimientos", count)
+            log.info("Sheet synced: %d transactions", count)
     except asyncio.CancelledError:
-        pass  # llegó otro cambio: lo sincroniza la tarea nueva
+        pass  # another change came in: the new task will sync it
     except Exception:
-        log.exception("No pude sincronizar el Sheet (la base de datos ya tiene el cambio)")
+        log.exception("Could not sync the Sheet (the database already has the change)")

@@ -1,5 +1,5 @@
-# Lista de PERMITIDOS: se ignora todo y solo entra lo necesario para el bot. Así ningún archivo
-# privado nuevo (data/private, secrets/, .env, PDFs, fotos) puede colarse en la imagen por olvido.
+# An ALLOW list: everything is ignored and only what the bot needs gets in. That way no new private
+# file (data/private, secrets/, .env, PDFs, photos) can slip into the image by accident.
 *
 !pyproject.toml
 !uv.lock

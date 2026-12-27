@@ -1,5 +1,5 @@
-# Postgres local para desarrollo. En producción se usa Neon (misma versión mayor).
-# Puerto 5434 para no chocar con otro Postgres de la PC.
+# Local Postgres for development. Production uses Neon (same major version).
+# Port 5434, so it doesn't clash with another Postgres on the PC.
 services:
   postgres:
     image: postgres:17

@@ -1,1 +1,1 @@
-"""Finora: bot de Telegram para finanzas personales."""
+"""Finora: a Telegram bot for personal finances."""

@@ -1,8 +1,8 @@
-"""categoria bank fees
+"""bank fees category
 
-Los usuarios nuevos ya la reciben en repository.DEFAULT_CATEGORIES; esta migración se la da
-a los que ya existían (ensure_user solo siembra categorías al crear el usuario).
-Cuenta como gasto (is_transfer = false): el ITF y las comisiones son dinero que sale de verdad.
+New users already get it from repository.DEFAULT_CATEGORIES; this migration gives it to the ones that
+already existed (ensure_user only adds categories when it creates the user).
+It counts as spending (is_transfer = false): taxes and bank fees are money that really leaves.
 
 Revision ID: 658e86ed082a
 Revises: 6ad01478dd2c
@@ -33,7 +33,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Solo borra la categoría donde no tiene movimientos: nunca se pierden datos al bajar.
+    # Only deletes the category where it has no transactions: a downgrade never loses data.
     op.execute(
         """
         DELETE FROM categories c

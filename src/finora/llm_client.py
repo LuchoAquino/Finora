@@ -1,12 +1,12 @@
-"""Cliente mínimo para Groq y Gemini.
+"""A minimal client for Groq and Gemini.
 
-Los dos proveedores ofrecen una API **compatible con OpenAI**: la misma forma de pedir un chat
-o una transcripción, solo cambia la URL y la clave. Bastan unas líneas sobre `httpx`, y se evita
-una librería como LiteLLM, que ocupaba ~240 MB de memoria (en Render hay 512 MB en total).
+Both providers offer an **OpenAI-compatible** API: the same way to ask for a chat or a transcription,
+only the URL and the key change. A few lines on top of `httpx` are enough, and they avoid a library
+like LiteLLM, which took ~240 MB of memory (Render gives 512 MB in total).
 
-Los nombres de modelo tienen el formato "proveedor/modelo":
-    "groq/openai/gpt-oss-20b"         → Groq,   modelo "openai/gpt-oss-20b"
-    "gemini/gemini-flash-lite-latest" → Gemini, modelo "gemini-flash-lite-latest"
+Model names have the format "provider/model":
+    "groq/openai/gpt-oss-20b"         → Groq,   model "openai/gpt-oss-20b"
+    "gemini/gemini-flash-lite-latest" → Gemini, model "gemini-flash-lite-latest"
 """
 
 import copy
@@ -23,36 +23,36 @@ PROVIDERS = {
 
 
 class LLMError(Exception):
-    """El proveedor respondió con un error (clave inválida, modelo caído, petición rechazada…)."""
+    """The provider answered with an error (invalid key, model down, request rejected…)."""
 
 
 class RateLimitError(LLMError):
-    """HTTP 429: se acabó la cuota por minuto o por día. El mensaje dice cuánto esperar."""
+    """HTTP 429: the quota per minute or per day ran out. The message says how long to wait."""
 
 
 def _provider(model: str, settings: Settings) -> tuple[str, str, str]:
-    """ "groq/openai/gpt-oss-20b" → (URL base, "openai/gpt-oss-20b", clave)."""
+    """ "groq/openai/gpt-oss-20b" → (base URL, "openai/gpt-oss-20b", key)."""
     provider, _, name = model.partition("/")
     if provider not in PROVIDERS:
-        raise LLMError(f"Proveedor desconocido: {provider!r} (se espera groq/… o gemini/…)")
+        raise LLMError(f"Unknown provider: {provider!r} (expected groq/… or gemini/…)")
     secret = settings.groq_api_key if provider == "groq" else settings.gemini_api_key
     if not secret:
-        raise LLMError(f"Falta la clave de {provider} en .env")
+        raise LLMError(f"The {provider} key is missing in .env")
     return PROVIDERS[provider], name, secret.get_secret_value()
 
 
 def strict_schema(schema: type[BaseModel]) -> dict:
-    """El esquema JSON de un modelo Pydantic en "modo estricto".
+    """The JSON schema of a Pydantic model in "strict mode".
 
-    El modo estricto pide que cada objeto liste TODAS sus propiedades en `required` y no acepte
-    otras (`additionalProperties: false`). Los campos opcionales siguen pudiendo ser `null`.
+    Strict mode asks every object to list ALL its properties in `required` and to accept no others
+    (`additionalProperties: false`). Optional fields can still be `null`.
     """
     result = copy.deepcopy(schema.model_json_schema())
 
     def walk(node: object) -> None:
         if isinstance(node, dict):
             if "default" in node and node["default"] is None:
-                del node["default"]  # en modo estricto todo es "required": un default null sobra
+                del node["default"]  # in strict mode everything is "required": a null default is useless
             if node.get("type") == "object" and "properties" in node:
                 node["required"] = list(node["properties"])
                 node["additionalProperties"] = False
@@ -81,7 +81,7 @@ def _raise_for_error(response: httpx.Response) -> None:
 async def chat_json(
     model: str, messages: list[dict], schema: type[BaseModel], settings: Settings, timeout: float
 ) -> str:
-    """Un chat que DEBE responder un JSON con la forma de `schema`. Devuelve el texto del JSON."""
+    """A chat that MUST answer with a JSON shaped like `schema`. Returns the JSON text."""
     base, name, key = _provider(model, settings)
     payload = {
         "model": name,
@@ -99,14 +99,14 @@ async def chat_json(
     _raise_for_error(response)
     content = response.json()["choices"][0]["message"].get("content")
     if not content:
-        raise LLMError("Respuesta vacía del modelo")
+        raise LLMError("Empty answer from the model")
     return content
 
 
 async def transcription(
     model: str, audio: bytes, filename: str, prompt: str, settings: Settings, timeout: float
 ) -> str:
-    """Audio → texto con Whisper (Groq). El audio va en el cuerpo de la petición y no se guarda."""
+    """Audio → text with Whisper (Groq). The audio goes in the request body and is not stored."""
     base, name, key = _provider(model, settings)
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(

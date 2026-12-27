@@ -1,4 +1,4 @@
-"""La regla de duplicados (docs/plan.md §4): mismo monto y moneda, ±3 días, mismo medio o uno vacío."""
+"""The duplicate rule (docs/plan.md §4): same amount and currency, ±3 days, same method or one empty."""
 
 import datetime as dt
 from dataclasses import dataclass
@@ -26,8 +26,8 @@ def cand(amount, days=0, method=N26, currency="EUR"):
 def test_same_amount_within_three_days():
     existing = [Tx(1, D, Decimal("-21.11"))]
     assert match([cand("-21.11", days=2)], existing) == existing
-    assert match([cand("-21.11", days=4)], existing) == [None]  # fuera de la ventana
-    assert match([cand("21.11")], existing) == [None]  # el signo cuenta: un ingreso no es este gasto
+    assert match([cand("-21.11", days=4)], existing) == [None]  # outside the window
+    assert match([cand("21.11")], existing) == [None]  # the sign counts: an income is not this expense
     assert match([cand("-21.11", currency="USD")], existing) == [None]
 
 
@@ -38,20 +38,20 @@ def test_method_must_agree_unless_one_is_empty():
 
 
 def test_one_to_one_pairing():
-    """Dos cargos idénticos en el PDF y uno solo registrado: el segundo es nuevo."""
+    """Two identical charges in the PDF and only one logged: the second one is new."""
     existing = [Tx(1, D, Decimal("-2"))]
     assert [m and m.id for m in match([cand("-2"), cand("-2")], existing)] == [1, None]
 
 
 def test_exact_date_wins_over_nearby():
-    # El de ayer no debe "robarle" al de hoy el movimiento guardado hoy.
+    # Yesterday's must not "steal" from today's the transaction saved today.
     existing = [Tx(1, D, Decimal("-3")), Tx(2, D - dt.timedelta(days=2), Decimal("-3"))]
     result = match([cand("-3", days=-1), cand("-3")], existing)
     assert [m.id for m in result] == [2, 1]
 
 
 def test_groups_several_charges_into_one_record():
-    """Lavandería −2 −2 −1 anotada como "Lavadora −5"."""
+    """Laundry −2 −2 −1 logged as "Washing −5"."""
     from finora.duplicates import find_groups
 
     charges = [cand("-2"), cand("-2", days=1), cand("-1", days=2), cand("-4.20")]
@@ -62,16 +62,16 @@ def test_groups_several_charges_into_one_record():
 def test_groups_respect_window_sign_and_method():
     from finora.duplicates import find_groups
 
-    assert find_groups([cand("-2"), cand("-3", days=11)], [Tx(9, D, Decimal("-5"))]) == []  # fuera de los 10 días
-    assert find_groups([cand("2"), cand("-7")], [Tx(9, D, Decimal("-5"))]) == []  # no mezcla ingresos y gastos
+    assert find_groups([cand("-2"), cand("-3", days=11)], [Tx(9, D, Decimal("-5"))]) == []  # beyond the 10 days
+    assert find_groups([cand("2"), cand("-7")], [Tx(9, D, Decimal("-5"))]) == []  # income and spending don't mix
     assert find_groups([cand("-2", method=BNP), cand("-3", method=BNP)], [Tx(9, D, Decimal("-5"))]) == []
-    # Un cargo entra en un solo grupo.
+    # A charge goes into one group only.
     groups = find_groups([cand("-2"), cand("-3")], [Tx(8, D, Decimal("-5")), Tx(9, D, Decimal("-5"))])
     assert len(groups) == 1
 
 
 def test_groups_prefer_the_closest_record():
-    """Registros del 31/12 y del 01/01, cargos solo el 01/01: el grupo es del 01/01."""
+    """Entries from 31/12 and 01/01, charges only on 01/01: the group belongs to 01/01."""
     from finora.duplicates import find_groups
 
     jan1 = cand("-2", days=1), cand("-1", days=1)

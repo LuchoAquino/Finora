@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from finora.importers.notion import parse_rows
 
-# Filas con la forma exacta del export de Notion (datos inventados).
+# Rows shaped exactly like the Notion export (made-up data).
 SAMPLE = """﻿Expense,Amount,Billing cycle,Category,Currency,Date,Method of payment
 Lidl,-14.60,,Food & Drinks (https://app.notion.com/p/Food-Drinks-abc?pvs=21),EUR,"September 12, 2026",N26
 Google One,-2.20,August and September,Subscription (https://app.notion.com/p/Sub-def?pvs=21),USD,"August 25, 2026",Credit Card
@@ -33,7 +33,7 @@ def test_parses_english_dates():
 
 
 def test_renames_payment_methods_and_keeps_empty_as_none():
-    assert [r.payment_method for r in _parse()] == ["N26", "BCP Crédito", None]
+    assert [r.payment_method for r in _parse()] == ["N26", "BCP Credit", None]
 
 
 def test_keeps_billing_cycle_text_only_when_present():

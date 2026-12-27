@@ -1,5 +1,6 @@
-# Revisa cada cambio: estilo, tests (con un Postgres de verdad) y que la imagen de producción
-# se construya y arranque. Render despliega solo si esto sale en verde. No usa ningún secreto: los tests no llaman a Telegram, Groq ni Google.
+# Checks every change: style, tests (against a real Postgres) and that the production image builds and
+# starts. Render only deploys if this is green. No secrets needed: the tests never call Telegram, Groq
+# or Google.
 name: CI
 
 on:
@@ -30,8 +31,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --locked
       - run: uv run ruff check . && uv run ruff format --check .
-      - run: uv run alembic upgrade head # las migraciones corren desde cero
-      # -rs lista los tests saltados: los que leen mis PDFs reales, que no están en el repo.
+      - run: uv run alembic upgrade head # the migrations run from scratch
+      # -rs lists the skipped tests: the ones that read my real PDFs, which are not in the repo.
       - run: uv run pytest -q -rs
 
   image:
@@ -40,9 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t finora-bot .
-      - name: La imagen arranca y responde
+      - name: The image starts and responds
         run: |
           docker run -d --name bot -p 8080:8080 \
-            -e TELEGRAM_BOT_TOKEN=123:prueba -e ALLOWED_USER_IDS=1 finora-bot
+            -e TELEGRAM_BOT_TOKEN=123:test -e ALLOWED_USER_IDS=1 finora-bot
           curl -sf --retry 30 --retry-all-errors --retry-delay 1 localhost:8080/health || (docker logs bot; exit 1)
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8080/telegram -d '{}')" = 401

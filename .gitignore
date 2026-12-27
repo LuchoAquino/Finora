@@ -6,7 +6,7 @@ __pycache__/
 .ruff_cache/
 dist/
 
-# Secretos: nunca al repo
+# Secrets: never in the repo
 .env
 .env.*
 !.env.example
@@ -14,10 +14,10 @@ secrets/
 *.json.key
 service-account*.json
 
-# Datos personales (CSV de Notion, PDFs bancarios, boletas): nunca al repo
+# Personal data (Notion CSV, bank PDFs, receipts): never in the repo
 data/private/
 
-# Editor / sistema
+# Editor / system
 .idea/
 .vscode/
 .DS_Store

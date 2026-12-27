@@ -1,4 +1,4 @@
-"""tablas iniciales
+"""initial tables
 
 Revision ID: 6ad01478dd2c
 Revises:

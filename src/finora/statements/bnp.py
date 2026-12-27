@@ -1,11 +1,11 @@
-"""BNP Paribas, compte chèques (euros). Un relevé por periodo (del 25 al 25), 1-2 páginas cada uno.
+"""BNP Paribas, "compte chèques" (euros). One "relevé" per period (25th to 25th), 1-2 pages each.
 
-El texto de este PDF sale palabra por palabra y desordenado, así que se lee por **posición**:
+The text of this PDF comes out word by word and out of order, so it is read by **position**:
 
-    x≈28 fecha │ x≈68 descripción (puede seguir en las filas de abajo) │ x≈311 valeur │ Débit │ Crédit
-                                                                              termina ≈446  ≈544
+    x≈28 date │ x≈68 description (may continue in the rows below) │ x≈311 value date │ Débit │ Crédit
+                                                                                ends at ≈446  ≈544
 
-Verificación: SOLDE (CREDITEUR|DEBITEUR) AU inicial + movimientos = SOLDE final del relevé.
+Check: opening SOLDE (CREDITEUR|DEBITEUR) AU + transactions = the relevé's closing SOLDE.
 """
 
 import datetime as dt
@@ -23,8 +23,8 @@ MONTHS = {m: i + 1 for i, m in enumerate(
 PERIOD = re.compile(r"du (\d{1,2}) (\w+) (\d{4}) au (\d{1,2}) (\w+) (\d{4})")
 AMOUNT = re.compile(r"^\d{1,3}(?:\.\d{3})*,\d{2}$")
 DAY_MONTH = re.compile(r"^(\d{2})\.(\d{2})$")
-DESC_X, VALEUR_X = 60, 300  # la descripción vive entre estas dos x
-DEBIT_RIGHT, CREDIT_RIGHT = (400, 460), (500, 560)  # dónde termina un monto de cada columna
+DESC_X, VALEUR_X = 60, 300  # the description lives between these two x
+DEBIT_RIGHT, CREDIT_RIGHT = (400, 460), (500, 560)  # where an amount of each column ends
 
 
 def _amount_in(row: list[tuple], column: tuple[int, int]) -> Decimal | None:
@@ -32,7 +32,7 @@ def _amount_in(row: list[tuple], column: tuple[int, int]) -> Decimal | None:
 
 
 def _date(day_month: str, start: dt.date, end: dt.date) -> dt.date:
-    """ "12.01" → la fecha con el año que la deja dentro del relevé (que puede cruzar el año nuevo)."""
+    """ "12.01" → the date with the year that puts it inside the relevé (which can span New Year)."""
     d, m = (int(x) for x in DAY_MONTH.match(day_month).groups())
     for year in (end.year, start.year):
         date = dt.date(year, m, d)
@@ -42,25 +42,25 @@ def _date(day_month: str, start: dt.date, end: dt.date) -> dt.date:
 
 
 def describe(raw: str) -> str:
-    """El texto del banco → algo legible. El original queda en `raw`."""
+    """The bank's text → something readable. The original stays in `raw`."""
     if m := re.search(r"/DE (?:MME |MLLE |M\.? )?(.+?)(?: /|$)", raw):
-        return f"Virement de {titlecase(m[1].strip())}"
+        return f"Transfer from {titlecase(m[1].strip())}"
     if m := re.search(r"/BEN (?:MME |MLLE |M\.? )?(.+?)(?: /|$)", raw):
-        return f"Virement a {titlecase(m[1].strip())}"
+        return f"Transfer to {titlecase(m[1].strip())}"
     if m := re.match(r"PRLV SEPA (.+?)(?: ECH/| ID EMETTEUR|$)", raw):
         return titlecase(m[1].strip())
     if m := re.search(r"(?:CARTE \S+ )?DU \d{6} (.+)", raw):
-        # Fuera las referencias ("PAYLI0000000/") y el monto repetido ("2,00EUR").
+        # Drop the references ("PAYLI0000000/") and the repeated amount ("2,00EUR").
         merchant = [w for w in m[1].split() if not re.search(r"\d{5,}|\d,\d{2}EUR", w)]
         return titlecase(" ".join(merchant).rstrip("/"))
     if raw.startswith("*COMMISSIONS") or "COTISATION" in raw:
-        return "Comisión BNP (cotisation)"
+        return "BNP fee (cotisation)"
     return titlecase(raw[:60])
 
 
 def parse(doc: pymupdf.Document) -> Statement:
     statement = Statement(bank="BNP Paribas", currency="EUR")
-    current: dict | None = None  # el relevé que estoy leyendo (puede ocupar varias páginas)
+    current: dict | None = None  # the relevé being read (it can take several pages)
 
     for page in doc:
         words = " ".join(w[4] for w in page.get_text("words"))
@@ -78,7 +78,7 @@ def parse(doc: pymupdf.Document) -> Statement:
             if not in_table:
                 continue
             if row[0][1] > 780 or text.startswith(("BNP PARIBAS", "P. ")):
-                break  # pie de página
+                break  # page footer
             debit, credit = _amount_in(row, DEBIT_RIGHT), _amount_in(row, CREDIT_RIGHT)
             if text.startswith("SOLDE"):
                 balance = (credit or 0) - (debit or 0)

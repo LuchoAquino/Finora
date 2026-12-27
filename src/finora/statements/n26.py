@@ -1,16 +1,16 @@
-"""N26 (euros). Un PDF puede traer varios meses seguidos.
+"""N26 (euros). One PDF can hold several consecutive months.
 
-El texto sale ordenado, así que se lee por líneas (sin posiciones). Cada movimiento es un
-bloque que termina en su monto con signo:
+The text comes out in order, so it is read line by line (no positions). Each transaction is a block
+that ends in its signed amount:
 
-    LIDL 4343                         ← comercio o contraparte
-    Mastercard • Courses alimentaires ← tipo · categoría de N26
+    LIDL 4343                         ← shop or counterparty
+    Mastercard • Courses alimentaires ← type · N26 category
     Date de valeur 11.01.2026
-    11.01.2026                        ← fecha de reserva (la que uso)
+    11.01.2026                        ← booking date (the one I use)
     -1,90€
 
-Verificación: cada mes trae una página "Vue d'ensemble" con Ancien solde, Transactions
-sortantes/entrantes y Votre nouveau solde.
+Check: each month has a "Vue d'ensemble" page with Ancien solde, Transactions sortantes/entrantes
+and Votre nouveau solde.
 """
 
 import datetime as dt
@@ -39,9 +39,9 @@ def _date(line: str) -> dt.date:
 
 def _description(block: list[str]) -> str:
     name = block[0]
-    if block[1:2] and block[1].startswith(("Revenus", "Virements")):  # transferencias: "Virement de X"
-        verb = "de" if block[1].startswith("Revenus") else "a"
-        return f"Virement {verb} {titlecase(name)}"
+    if block[1:2] and block[1].startswith(("Revenus", "Virements")):  # transfers: "Transfer from X"
+        verb = "from" if block[1].startswith("Revenus") else "to"
+        return f"Transfer {verb} {titlecase(name)}"
     return titlecase(name)
 
 

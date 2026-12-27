@@ -1,14 +1,14 @@
-"""Evalúa la lectura de fotos contra muestras anotadas a mano.
+"""Evaluates photo reading against samples annotated by hand.
 
-    make eval-photos                                     # todas las de data/private/samples/expected.json
-    uv run python scripts/eval_photos.py cuenta-clasica  # solo algunas
+    make eval-photos                                     # all of data/private/samples/expected.json
+    uv run python scripts/eval_photos.py receipt         # only some of them
 
-Cada foto se reduce como la manda Telegram (≤1280 px) y pasa por llm.extract_image, igual que
-en el bot, con mis medios de pago y tarjetas reales de la base de datos. Por cada movimiento
-esperado se compara fecha, monto (con signo), moneda y medio de pago.
+Each photo is scaled down as Telegram sends it (≤1280 px) and goes through llm.extract_image, just as
+in the bot, with my real payment methods and cards from the database. For each expected transaction it
+compares date, amount (signed), currency and payment method.
 
-Gasta ~1 petición de visión por foto (de 100 al día) y respeta el límite por minuto de Groq,
-así que tarda ~30 s por foto.
+It uses ~1 vision request per photo (out of 100 a day) and respects Groq's per-minute limit, so it
+takes ~30 s per photo.
 """
 
 import argparse
@@ -26,11 +26,11 @@ from finora.db.session import async_session_factory
 from finora.llm import extract_image
 
 SAMPLES = Path("data/private/samples")
-FIELDS = ("fecha", "monto", "moneda", "medio")
+FIELDS = ("date", "amount", "currency", "method")
 
 
 def telegram_like(path: Path, max_side: int = 1280) -> bytes:
-    """Reduce la foto como Telegram (lado mayor ≤1280 px, a mitades) y la recomprime en JPEG."""
+    """Scales the photo down like Telegram (longest side ≤1280 px, by halves) and recompresses it as JPEG."""
     pix = pymupdf.Pixmap(str(path))
     n = 0
     while max(pix.width, pix.height) / 2**n > max_side:
@@ -67,13 +67,13 @@ async def main(user_id: int, only: list[str]) -> None:
             today,
             settings,
         )
-        # El 5.º campo (la categoría que sugiere el modelo) solo se muestra: la categoría siempre la elijo yo.
+        # The 5th field (the category the model suggests) is only shown: I always choose the category.
         got = [(d.date.isoformat(), d.signed_amount, d.currency, d.payment_method, d.category_guess) for d in drafts]
-        print(f"\n{name}  ({len(got)} leídos / {len(rows)} esperados, {time.time() - start:.0f} s)")
+        print(f"\n{name}  ({len(got)} read / {len(rows)} expected, {time.time() - start:.0f} s)")
         pool = list(got)
         for date, amount, currency, method in rows:
             want = (date, Decimal(amount), currency, method)
-            # Empareja con el leído más parecido (mismo monto primero), para no penalizar el orden.
+            # Match with the most similar one read (same amount first), so the order isn't penalized.
             best = max(
                 pool,
                 key=lambda g: sum(a == b for a, b in zip(g[:4], want, strict=True)) + (g[1] == want[1]),
@@ -86,21 +86,21 @@ async def main(user_id: int, only: list[str]) -> None:
             for field, good in zip(FIELDS, ok, strict=True):
                 hits[field] += good
             mark = "✅" if all(ok) else "❌"
-            detail = f"   ⭐ {best[4]}" if all(ok) else f"   ← leí {best}"
+            detail = f"   ⭐ {best[4]}" if all(ok) else f"   ← read {best}"
             print(f"  {mark} {date} {amount:>8} {currency} {method}{detail}")
         extra += len(pool)
         for g in pool:
-            print(f"  ⚠️ sobra: {g}")
+            print(f"  ⚠️ extra: {g}")
 
-    print(f"\n{total} movimientos esperados · {extra} inventados de más")
+    print(f"\n{total} expected transactions · {extra} made up")
     for field in FIELDS:
-        print(f"  {field:<7} {hits[field]}/{total}  ({hits[field] / total:.0%})")
+        print(f"  {field:<8} {hits[field]}/{total}  ({hits[field] / total:.0%})")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--user", type=int, help="id de Telegram (por defecto, el único de ALLOWED_USER_IDS)")
-    parser.add_argument("only", nargs="*", help="solo las muestras cuyo nombre contenga esto (p. ej. cuenta-clasica)")
+    parser.add_argument("--user", type=int, help="Telegram id (by default, the only one in ALLOWED_USER_IDS)")
+    parser.add_argument("only", nargs="*", help="only the samples whose name contains this (e.g. receipt)")
     args = parser.parse_args()
     user = args.user or next(iter(get_settings().allowed_ids))
     asyncio.run(main(user, args.only))

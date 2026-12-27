@@ -1,8 +1,8 @@
-"""Arranca el bot.
+"""Starts the bot.
 
-make bot                              → polling, en mi PC (Ctrl+C para parar)
-make webhook-off                      → desconecta producción, para poder usar `make bot`
-python -m finora.bot --webhook        → servidor web para Render (lo que corre el Dockerfile)
+make bot                              → polling, on my PC (Ctrl+C to stop)
+make webhook-off                      → disconnects production, so `make bot` can be used
+python -m finora.bot --webhook        → web server for Render (what the Dockerfile runs)
 """
 
 import asyncio
@@ -19,27 +19,27 @@ from finora.config import get_settings
 async def polling() -> None:
     settings = get_settings()
     if not settings.allowed_ids:
-        logging.warning("ALLOWED_USER_IDS está vacío: cualquiera puede usar el bot (y gastar tu cuota).")
+        logging.warning("ALLOWED_USER_IDS is empty: anyone can use the bot (and spend your quota).")
     bot = make_bot(settings)
     dp = make_dispatcher(webhook=False)
     if (info := await bot.get_webhook_info()).url:
-        # Con un webhook puesto (producción), Telegram no deja hacer polling. No lo borro solo: eso
-        # apagaría el bot de Render sin avisar.
+        # With a webhook set (production), Telegram doesn't allow polling. I don't remove it on my own:
+        # that would switch off the bot on Render without warning.
         await bot.session.close()
         raise SystemExit(
-            f"Este bot está en producción ({info.url}).\n"
-            "Para usarlo en tu PC: make webhook-off. Para volver a producción: reinicia el servicio en Render."
+            f"This bot is in production ({info.url}).\n"
+            "To use it on your PC: make webhook-off. To go back to production: restart the service on Render."
         )
-    await bot.set_my_commands(COMMANDS)  # el menú "/" de Telegram
+    await bot.set_my_commands(COMMANDS)  # Telegram's "/" menu
     me = await bot.get_me()
-    logging.info("Finora escuchando como @%s (Ctrl+C para parar)", me.username)
+    logging.info("Finora listening as @%s (Ctrl+C to stop)", me.username)
     await dp.start_polling(bot, allowed_updates=ALLOWED_UPDATES)
 
 
 async def webhook_off() -> None:
     async with make_bot(get_settings()) as bot:
-        await bot.delete_webhook()  # los mensajes que lleguen mientras tanto los guarda Telegram (24 h)
-    print("Producción desconectada: ya puedes usar make bot. Para volver, reinicia el servicio en Render.")
+        await bot.delete_webhook()  # Telegram keeps the messages that arrive meanwhile (24 h)
+    print("Production disconnected: you can use make bot now. To go back, restart the service on Render.")
 
 
 def webhook() -> None:
@@ -56,5 +56,5 @@ if __name__ == "__main__":
     elif "--webhook-off" in sys.argv:
         asyncio.run(webhook_off())
     else:
-        with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C para sin traceback
+        with contextlib.suppress(KeyboardInterrupt):  # Ctrl+C without a traceback
             asyncio.run(polling())

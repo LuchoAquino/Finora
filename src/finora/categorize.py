@@ -1,14 +1,14 @@
-"""La ⭐: qué categoría sugerir para un movimiento nuevo.
+"""The ⭐: which category to suggest for a new transaction.
 
-Siempre se pregunta la categoría (plan §2); esto solo decide qué botón va primero con ⭐.
-Orden de preferencia:
-1. Mi historial con la misma descripción ("lidl" → la categoría que más usé para Lidl).
-2. Mi historial con una descripción parecida (similitud difusa con rapidfuzz:
+The category is always asked (plan §2); this only decides which button goes first with a ⭐.
+Order of preference:
+1. My history with the same description ("lidl" → the category I used most for Lidl).
+2. My history with a similar description (fuzzy matching with rapidfuzz:
    "Carrefour City" ≈ "Carrefour").
-3. La que propuso el LLM, si el mensaje pasó por él.
-4. Ninguna: se muestran los botones sin ⭐.
+3. The one the LLM proposed, if the message went through it.
+4. None: the buttons are shown without a ⭐.
 
-Medido con mi historial (bitácora de la fase 0), los pasos 1 y 2 acertaron el 82 % de las veces cuando había historial.
+Measured on my history (docs/log, phase 0), steps 1 and 2 were right 82% of the time when there was history.
 """
 
 import re
@@ -17,26 +17,27 @@ from collections import Counter, defaultdict
 
 from rapidfuzz import fuzz, process
 
-FUZZY_MIN_SCORE = 88  # 0-100; por debajo de esto, "parecido" ya no es fiable
+OWN_TRANSFER = "Own transfer"  # the category for moving money between my own accounts
+FUZZY_MIN_SCORE = 88  # 0-100; below this, "similar" is no longer reliable
 
-# Reglas fijas para los códigos de los bancos: ganan al historial porque son inequívocas.
+# Fixed rules for the banks' codes: they beat the history because they are unambiguous.
 BANK_RULES = (
     (r"\bITF\b|MANT\. CUENTA|COMMISSIONS|COTISATION|FRAIS|\bFee for\b", "Bank fees"),
     (r"PAG\.T\.PROP\.VISA|DEUDA VISA|PAGO BANCA MOVIL|PAGO DEUDA PENDIENTE", "Credit card payments"),
-    # Tarjeta BCP: intereses, comisiones y seguros, que vienen como texto suelto al final del detalle.
+    # BCP card: interest, fees and insurance, which come as loose text at the end of the detail.
     (r"^(?:INTERESES|COMISION (?:POR|ANUAL)|ENVIO FISICO|GASTO MENSUAL)\b", "Bank fees"),
-    # Transferencias entre mis cuentas: la referencia que ponen N26/Revolut, o "cuentas propias" del BCP.
-    (r"Sent from (?:N26|Revolut|BNP)|Enviada desde|Envoy[ée] depuis|TRAN\.CTAS\.PROP", "Abono -> Tarjeta"),
+    # Transfers between my accounts: the reference N26/Revolut write, or BCP's "cuentas propias".
+    (r"Sent from (?:N26|Revolut|BNP)|Enviada desde|Envoy[ée] depuis|TRAN\.CTAS\.PROP", OWN_TRANSFER),
 )
 
 
 def rule_category(text: str) -> str | None:
-    """La categoría que dicta una regla fija ("IMPUESTO ITF" → "Bank fees"), o None."""
+    """The category given by a fixed rule ("IMPUESTO ITF" → "Bank fees"), or None."""
     return next((name for pattern, name in BANK_RULES if re.search(pattern, text, re.IGNORECASE)), None)
 
 
 def key(description: str) -> str:
-    """Clave para comparar: minúsculas, sin tildes y sin lo que va tras " - ".
+    """Key for comparing: lowercase, no accents and without what comes after " - ".
 
     "Ticket Metro - Carlos" → "ticket metro".
     """
@@ -45,15 +46,15 @@ def key(description: str) -> str:
 
 
 def _is_transfer_text(k: str) -> bool:
-    return k.startswith(("virement", "transferencia", "tran."))
+    return k.startswith(("transfer", "virement", "tran."))  # "transfer" also covers "transferencia"
 
 
 def is_own_name(description: str, own_names: list[str]) -> bool:
-    """¿La contraparte de una transferencia soy yo? ("Virement a Juan Perez Gomez").
+    """Is the other side of a transfer myself? ("Transfer to Juan Perez Gomez").
 
-    Cada nombre de OWN_NAMES cuenta si TODAS sus palabras aparecen, en cualquier orden.
-    Se mira solo la descripción (la contraparte), nunca el texto completo del banco, porque
-    ahí aparece mi nombre también como emisor de las transferencias a otras personas.
+    Each name in OWN_NAMES counts if ALL its words appear, in any order.
+    Only the description (the counterparty) is checked, never the bank's full text, because my name
+    also appears there as the sender of transfers to other people.
     """
     if not _is_transfer_text(key(description)):
         return False
@@ -62,7 +63,7 @@ def is_own_name(description: str, own_names: list[str]) -> bool:
 
 
 class CategorySuggester:
-    """Se construye con mi historial [(descripción, category_id), …] y sugiere category_ids."""
+    """Built from my history [(description, category_id), …], it suggests category_ids."""
 
     def __init__(self, history: list[tuple[str, int]]):
         self.by_key: dict[str, Counter] = defaultdict(Counter)
@@ -77,14 +78,14 @@ class CategorySuggester:
             return self.by_key[k].most_common(1)[0][0]
         if self.by_key:
             match = process.extractOne(k, self.by_key.keys(), scorer=fuzz.token_set_ratio)
-            # token_set_ratio da 100 si una está contenida en la otra: bien para "carrefour" ⊂ "carrefour city",
-            # mal para una transferencia: "juan" ⊂ "virement a juan …" no dice nada de la categoría.
-            # Las transferencias solo toman ⭐ del historial exacto.
+            # token_set_ratio gives 100 if one is contained in the other: good for "carrefour" ⊂ "carrefour city",
+            # bad for a transfer: "juan" ⊂ "transfer to juan …" says nothing about the category.
+            # Transfers only take a ⭐ from an exact match in the history.
             if match and match[1] >= FUZZY_MIN_SCORE and not _is_transfer_text(k):
                 return self.by_key[match[0]].most_common(1)[0][0]
         return None
 
     def order(self, category_ids: list[int], starred: int | None) -> list[int]:
-        """Orden de los botones: la ⭐ primero y luego las que más uso."""
+        """Order of the buttons: the ⭐ first and then the ones I use most."""
         rest = sorted((c for c in category_ids if c != starred), key=lambda c: -self.usage[c])
         return ([starred] if starred in category_ids else []) + rest

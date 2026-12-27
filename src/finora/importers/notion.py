@@ -1,14 +1,14 @@
-"""Lee el CSV que exporta Notion de mi base "Expenses".
+"""Reads the CSV that Notion exports from my "Expenses" database.
 
-Columnas del export: Expense, Amount, Billing cycle, Category, Currency, Date, Method of payment.
-Particularidades de Notion que hay que limpiar:
-- Category trae el link de la página: "Food & Drinks (https://app.notion.com/p/...)".
-- Date viene en inglés: "September 20, 2026".
-- El CSV empieza con BOM (utf-8-sig).
-- Dos medios de pago se renombran para que sean claros en Finora:
-  "Credit Card" (la tarjeta de crédito BCP) → "BCP Crédito" y "Cash" → "Efectivo".
+Columns in the export: Expense, Amount, Billing cycle, Category, Currency, Date, Method of payment.
+Notion quirks to clean up:
+- Category includes the page's link: "Food & Drinks (https://app.notion.com/p/...)".
+- Date comes as text: "September 20, 2026".
+- The CSV starts with a BOM (utf-8-sig).
+- Some names are changed to be clear in Finora: the "Credit Card" is the BCP one, and two categories
+  were in Spanish.
 
-Uso: `make import-notion` (lee, empareja transferencias y guarda en Postgres).
+Usage: `make import-notion` (reads, pairs transfers and saves to Postgres).
 """
 
 import csv
@@ -26,30 +26,32 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
-PAYMENT_METHOD_RENAMES = {"Credit Card": "BCP Crédito", "Cash": "Efectivo"}
+PAYMENT_METHOD_RENAMES = {"Credit Card": "BCP Credit"}
+CATEGORY_RENAMES = {"Abono": "Income", "Abono -> Tarjeta": "Own transfer"}
 _NOTION_LINK = re.compile(r"\s*\(https?://[^)]*\)\s*$")
 
 
 @dataclass(frozen=True)
 class NotionExpense:
     description: str
-    amount: Decimal  # con signo: negativo = gasto, positivo = ingreso o abono
+    amount: Decimal  # signed: negative = spending, positive = income or credit
     currency: str
     date: date
     category: str
     payment_method: str | None
-    billing_cycle_raw: str | None  # texto libre de Notion; en Finora se recalcula
+    billing_cycle_raw: str | None  # free text from Notion; Finora calculates it again
 
 
 def parse_row(row: dict[str, str]) -> NotionExpense:
     method = row["Method of payment"].strip() or None
+    category = _NOTION_LINK.sub("", row["Category"]).strip()
     return NotionExpense(
         description=row["Expense"].strip(),
-        # Decimal, nunca float: 0.1 + 0.2 != 0.3 en float, y con dinero eso no se acepta.
+        # Decimal, never float: 0.1 + 0.2 != 0.3 in float, and with money that is not acceptable.
         amount=Decimal(row["Amount"].strip()),
         currency=row["Currency"].strip().upper(),
         date=datetime.strptime(row["Date"].strip(), "%B %d, %Y").date(),
-        category=_NOTION_LINK.sub("", row["Category"]).strip(),
+        category=CATEGORY_RENAMES.get(category, category),
         payment_method=PAYMENT_METHOD_RENAMES.get(method, method) if method else None,
         billing_cycle_raw=row["Billing cycle"].strip() or None,
     )
@@ -64,18 +66,18 @@ def read_csv(path: Path) -> list[NotionExpense]:
         return parse_rows(csv.DictReader(f))
 
 
-# ── Emparejar transferencias ─────────────────────────────────────────────────────────────
+# ── Pairing transfers ────────────────────────────────────────────────────────────────────
 
-TRANSFER_CATEGORIES = {"Abono -> Tarjeta", "Credit card payments"}
-CREDIT_CARD_CLOSING_DAY = {"BCP Crédito": 10}  # verificado con los cronogramas oficiales
+TRANSFER_CATEGORIES = {"Own transfer", "Credit card payments"}
+CREDIT_CARD_CLOSING_DAY = {"BCP Credit": 10}  # checked against the official schedules
 
 
 def pair_transfers(rows: list[NotionExpense], max_days: int = 3) -> dict[int, uuid.UUID]:
-    """Une las dos patas de cada transferencia: devuelve {índice de fila: transfer_id}.
+    """Joins the two legs of each transfer: returns {row index: transfer_id}.
 
-    Dos filas son la misma transferencia si las dos tienen categoría de transferencia, montos
-    opuestos (-10 y +10), la misma moneda, medios de pago distintos y como mucho `max_days`
-    días de diferencia. Las filas sin pareja quedan sin transfer_id: no se inventa la otra pata.
+    Two rows are the same transfer if both have a transfer category, opposite amounts (-10 and +10),
+    the same currency, different payment methods and at most `max_days` days between them. Rows without
+    a partner are left without a transfer_id: the other leg is never made up.
     """
     legs = [i for i, r in enumerate(rows) if r.category in TRANSFER_CATEGORIES]
     paired: dict[int, uuid.UUID] = {}
@@ -97,7 +99,7 @@ def pair_transfers(rows: list[NotionExpense], max_days: int = 3) -> dict[int, uu
     return paired
 
 
-# ── Importar a Postgres ──────────────────────────────────────────────────────────────────
+# ── Importing into Postgres ──────────────────────────────────────────────────────────────
 
 
 def file_sha256(path: Path) -> str:
@@ -105,12 +107,12 @@ def file_sha256(path: Path) -> str:
 
 
 async def import_into_db(session: "AsyncSession", user_id: int, path: Path) -> dict[str, int]:
-    """Guarda el CSV de Notion como movimientos del usuario. Devuelve un pequeño resumen.
+    """Saves the Notion CSV as the user's transactions. Returns a short summary.
 
-    - Crea las categorías y medios de pago que aparezcan en el CSV y no existan todavía.
-      La moneda por defecto de cada medio de pago es la que más usé con él.
-    - El billing cycle de Notion (texto libre) se descarta y se recalcula con finora.billing.
-    - Usa el hash del archivo: si ya importé exactamente este CSV, no lo vuelve a importar.
+    - Creates the categories and payment methods that appear in the CSV and don't exist yet.
+      The default currency of each payment method is the one I used most with it.
+    - Notion's billing cycle (free text) is dropped and calculated again with finora.billing.
+    - Uses the file's hash: if I already imported this very CSV, it isn't imported again.
     """
     from finora import repository
     from finora.billing import statement_date
@@ -118,7 +120,7 @@ async def import_into_db(session: "AsyncSession", user_id: int, path: Path) -> d
 
     digest = file_sha256(path)
     if await repository.file_already_imported(session, user_id, digest):
-        raise FileExistsError("Este CSV ya se importó (mismo hash).")
+        raise FileExistsError("This CSV was already imported (same hash).")
 
     rows = read_csv(path)
     await repository.ensure_user(session, user_id)
@@ -159,10 +161,10 @@ async def import_into_db(session: "AsyncSession", user_id: int, path: Path) -> d
         )
     await session.flush()
     return {
-        "movimientos": len(rows),
-        "categorías": len(categories),
-        "medios de pago": len(methods),
-        "transferencias emparejadas": len(transfer_ids) // 2,
+        "transactions": len(rows),
+        "categories": len(categories),
+        "payment methods": len(methods),
+        "paired transfers": len(transfer_ids) // 2,
     }
 
 
@@ -181,13 +183,13 @@ if __name__ == "__main__":
 
     from finora.config import get_settings
 
-    parser = argparse.ArgumentParser(description="Importa el CSV de Notion a Postgres.")
+    parser = argparse.ArgumentParser(description="Imports the Notion CSV into Postgres.")
     parser.add_argument("--file", type=Path, default=Path("data/private/notion_expenses.csv"))
-    parser.add_argument("--user", type=int, help="id de Telegram (por defecto, el único de ALLOWED_USER_IDS)")
+    parser.add_argument("--user", type=int, help="Telegram id (by default, the only one in ALLOWED_USER_IDS)")
     args = parser.parse_args()
     allowed = get_settings().allowed_ids
     user = args.user or (next(iter(allowed)) if len(allowed) == 1 else None)
     if user is None:
-        parser.error("indica --user <id de Telegram> o pon un único id en ALLOWED_USER_IDS")
-    print(f"Importando {args.file} para el usuario {user}…")
+        parser.error("pass --user <Telegram id> or set a single id in ALLOWED_USER_IDS")
+    print(f"Importing {args.file} for user {user}…")
     asyncio.run(_main(user, args.file))

@@ -1,7 +1,7 @@
-"""Conexión a Postgres.
+"""Connection to Postgres.
 
-El bot es asíncrono (aiogram atiende muchos mensajes a la vez sin bloquearse), así que usa
-un engine async. Las migraciones usan la misma URL en modo síncrono (migrations/env.py).
+The bot is asynchronous (aiogram handles many messages at once without blocking), so it uses an async
+engine. Migrations use the same URL in synchronous mode (migrations/env.py).
 """
 
 from functools import lru_cache
@@ -13,9 +13,9 @@ from finora.config import get_settings
 
 @lru_cache
 def async_session_factory() -> async_sessionmaker[AsyncSession]:
-    # Neon (producción) duerme tras 5 min sin uso y corta las conexiones abiertas: `pool_pre_ping`
-    # prueba cada conexión antes de usarla y `pool_recycle` no reusa ninguna de más de ~4 min.
-    # Pool chico: un solo servidor atiende pocos mensajes a la vez.
+    # Neon (production) sleeps after 5 min without use and drops open connections: `pool_pre_ping`
+    # tests each connection before using it and `pool_recycle` never reuses one older than ~4 min.
+    # Small pool: a single server handles few messages at a time.
     engine = create_async_engine(
         get_settings().database_url, pool_pre_ping=True, pool_recycle=240, pool_size=3, max_overflow=2
     )

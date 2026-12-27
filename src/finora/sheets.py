@@ -1,22 +1,21 @@
-"""Google Sheets: la vista de mis movimientos, con las mismas columnas que Notion.
+"""Google Sheets: the view of my transactions, with the same columns as Notion.
 
-**Postgres es la verdad y el Sheet es una vista.** El bot reescribe la pestaña Movimientos
-completa en cada sincronización, en vez de editar fila por fila. Son ~700 filas, una sola
-llamada a la API, y así el Sheet nunca se desincroniza: si algo se rompe, la próxima
-sincronización lo arregla.
+**Postgres is the truth and the Sheet is a view.** The bot rewrites the whole Transactions tab on
+every sync, instead of editing row by row. It is ~700 rows in a single API call, and the Sheet never
+drifts: if something breaks, the next sync fixes it.
 
-Pestañas (las crea el bot en cualquier Sheet vacío que le compartas):
+Tabs (the bot creates them in any empty Sheet you share with it):
 
-    Movimientos        el bot          Expense · Amount · Category · Date · Currency · Method of payment ·
-                                       Billing cycle · id  (+ columnas auxiliares ocultas con fórmulas)
-    Resumen            fórmulas        gasto e ingreso por mes, y gasto por mes y categoría, en EUR
-    Por medio de pago  fórmulas        neto anotado por medio y moneda, y gasto por mes y medio
-    Config             fórmulas + bot  tasas GOOGLEFINANCE (PEN→EUR, USD→EUR) y categorías de transferencia
+    Transactions       the bot         Expense · Amount · Category · Date · Currency · Method of payment ·
+                                       Billing cycle · id  (+ hidden helper columns with formulas)
+    Summary            formulas        spending and income per month, and spending per month and category, in EUR
+    By payment method  formulas        net logged per method and currency, and spending per month and method
+    Config             formulas + bot  GOOGLEFINANCE rates (PEN→EUR, USD→EUR) and transfer categories
 
-Las transferencias entre mis cuentas ("Abono -> Tarjeta", "Credit card payments") no cuentan
-como gasto ni ingreso: la lista está en Config y las fórmulas las excluyen.
+Transfers between my own accounts ("Own transfer", "Credit card payments") count neither as spending
+nor as income: the list is in Config and the formulas exclude them.
 
-Este módulo es síncrono (gspread). El bot lo llama con `asyncio.to_thread` (ver sheets_sync.py).
+This module is synchronous (gspread). The bot calls it with `asyncio.to_thread` (see sheets_sync.py).
 """
 
 import base64
@@ -28,47 +27,49 @@ from decimal import Decimal
 
 from finora.config import Settings
 
-MOVES, SUMMARY, METHODS, CONFIG = "Movimientos", "Resumen", "Por medio de pago", "Config"
+MOVES, SUMMARY, METHODS, CONFIG = "Transactions", "Summary", "By payment method", "Config"
+# The bot used to be in Spanish: Sheets connected back then get their tabs renamed, not duplicated.
+OLD_TITLES = {"Movimientos": MOVES, "Resumen": SUMMARY, "Por medio de pago": METHODS}
 HEADER = ["Expense", "Amount", "Category", "Date", "Currency", "Method of payment", "Billing cycle", "id"]
-MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
-EPOCH = dt.date(1899, 12, 30)  # el día 0 de las fechas de Sheets (y de Excel)
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+EPOCH = dt.date(1899, 12, 30)  # day 0 for dates in Sheets (and in Excel)
 
-# Columnas auxiliares de Movimientos (I:L), una fórmula por columna en la fila 1 que llena toda la
-# columna (ARRAYFORMULA). Se escriben con coma entre argumentos; si el Sheet está en un idioma con
-# coma decimal (mi Sheet de prueba está en fr_FR), `localize` las pasa a punto y coma.
+# Helper columns of Transactions (I:L), one formula per column in row 1 that fills the whole column
+# (ARRAYFORMULA). They are written with commas between arguments; if the Sheet uses a language with
+# decimal commas (my test Sheet is in fr_FR), `localize` turns them into semicolons.
 HELPERS = [
-    # I: el monto en EUR, con la tasa de Config
+    # I: the amount in EUR, with the rate from Config
     '={"EUR";ARRAYFORMULA(IF(A2:A="",,B2:B*IFERROR(VLOOKUP(E2:E,Config!A2:B4,2,FALSE),0)))}',
-    # J: el mes, "2026-12"
-    '={"Mes";ARRAYFORMULA(IF(A2:A="",,YEAR(D2:D)&"-"&TEXT(MONTH(D2:D),"00")))}',
-    # K: ¿es una transferencia entre mis cuentas? (categoría listada en Config)
-    '={"Transferencia";ARRAYFORMULA(IF(A2:A="",,COUNTIF(Config!D2:D,C2:C)>0))}',
-    # L: gasto o ingreso
-    '={"Tipo";ARRAYFORMULA(IF(A2:A="",,IF(B2:B<0,"Gasto","Ingreso")))}',
+    # J: the month, "2026-12"
+    '={"Month";ARRAYFORMULA(IF(A2:A="",,YEAR(D2:D)&"-"&TEXT(MONTH(D2:D),"00")))}',
+    # K: is it a transfer between my accounts? (category listed in Config)
+    '={"Transfer";ARRAYFORMULA(IF(A2:A="",,COUNTIF(Config!D2:D,C2:C)>0))}',
+    # L: spending or income
+    '={"Type";ARRAYFORMULA(IF(A2:A="",,IF(B2:B<0,"Spending","Income")))}',
 ]
 
 SUMMARY_CELLS = {
-    "A1": "Resumen en EUR (sin transferencias entre mis cuentas). Lo calculan las fórmulas: no editar.",
-    "A3": '=QUERY(Movimientos!A1:L,"select J, sum(I) where K = false group by J pivot L order by J desc '
-    "label J 'Mes'\",1)",
-    "E3": '=QUERY(Movimientos!A1:L,"select J, sum(I) where K = false and I < 0 group by J pivot C '
-    "order by J desc label J 'Gasto por categoría'\",1)",
+    "A1": "Summary in EUR (transfers between my accounts excluded). Calculated by formulas: do not edit.",
+    "A3": '=QUERY(Transactions!A1:L,"select J, sum(I) where K = false group by J pivot L order by J desc '
+    "label J 'Month'\",1)",
+    "E3": '=QUERY(Transactions!A1:L,"select J, sum(I) where K = false and I < 0 group by J pivot C '
+    "order by J desc label J 'Spending by category'\",1)",
 }
 METHODS_CELLS = {
-    "A1": "Suma de lo anotado por medio de pago y moneda (no es el saldo del banco: no incluye el saldo inicial).",
-    "A3": "=QUERY(Movimientos!A1:L,\"select F, sum(B) where A is not null group by F pivot E label F 'Medio'\",1)",
-    "A15": "Gasto por mes y medio de pago, en EUR (sin transferencias)",
-    "A16": '=QUERY(Movimientos!A1:L,"select J, sum(I) where K = false and I < 0 group by J pivot F '
-    "order by J desc label J 'Mes'\",1)",
+    "A1": "Sum of what was logged per payment method and currency (not the bank balance: no opening balance).",
+    "A3": "=QUERY(Transactions!A1:L,\"select F, sum(B) where A is not null group by F pivot E label F 'Method'\",1)",
+    "A15": "Spending per month and payment method, in EUR (transfers excluded)",
+    "A16": '=QUERY(Transactions!A1:L,"select J, sum(I) where K = false and I < 0 group by J pivot F '
+    "order by J desc label J 'Month'\",1)",
 }
 
 
 def localize(formula: str, semicolons: bool) -> str:
-    """Cambia "," por ";" entre argumentos, sin tocar lo que va entre comillas.
+    """Changes "," to ";" between arguments, without touching what is inside quotes.
 
-    La API lee las fórmulas en el idioma del Sheet: en francés o español, `=IF(1=1,"a","b")` da
-    #ERROR! y hay que escribir `=IF(1=1;"a";"b")`. Las comas dentro de un texto ("select J, sum(I)")
-    se quedan. Las comillas dobles escapadas ("") abren y cierran: el estado queda bien igual.
+    The API reads formulas in the Sheet's language: in French or Spanish, `=IF(1=1,"a","b")` gives
+    #ERROR! and it has to be `=IF(1=1;"a";"b")`. Commas inside a text ("select J, sum(I)") stay.
+    Escaped double quotes ("") open and close: the state ends up right anyway.
     """
     if not semicolons:
         return formula
@@ -81,11 +82,11 @@ def localize(formula: str, semicolons: bool) -> str:
 
 
 class SheetAccessError(Exception):
-    """No puedo abrir o escribir el Sheet: casi siempre, falta compartirlo con la cuenta de servicio."""
+    """I can't open or write to the Sheet: almost always, it hasn't been shared with the service account."""
 
 
 def sheet_id_from(text: str) -> str | None:
-    """El id de un link "https://docs.google.com/spreadsheets/d/<id>/edit…" (o el id suelto)."""
+    """The id in a "https://docs.google.com/spreadsheets/d/<id>/edit…" link (or the bare id)."""
     if m := re.search(r"/spreadsheets/d/([A-Za-z0-9_-]{20,})", text):
         return m[1]
     text = text.strip()
@@ -93,7 +94,7 @@ def sheet_id_from(text: str) -> str | None:
 
 
 def service_account(settings: Settings) -> dict | None:
-    """La cuenta de servicio de Google: de la variable en base64 (Render) o del archivo JSON (mi PC)."""
+    """The Google service account: from the base64 variable (Render) or from the JSON file (my PC)."""
     if settings.google_service_account_base64:
         return json.loads(base64.b64decode(settings.google_service_account_base64.get_secret_value()))
     if settings.google_service_account_file.exists():
@@ -102,7 +103,7 @@ def service_account(settings: Settings) -> dict | None:
 
 
 def billing_cycle(closing: dt.date | None) -> str:
-    """Fecha de cierre de la tarjeta → el texto de Notion: 10/09/2026 → "ago–sep 2026"."""
+    """The card's closing date → the text used in Notion: 10/09/2026 → "Aug–Sep 2026"."""
     if closing is None:
         return ""
     prev_year, prev_month = (closing.year - 1, 12) if closing.month == 1 else (closing.year, closing.month - 1)
@@ -122,8 +123,8 @@ def to_row(
     closing: dt.date | None,
     tx_id: object,
 ) -> list:
-    """Una fila de Movimientos. La fecha va como número de serie (se muestra con formato de fecha):
-    así no depende del idioma del Sheet ("12/01" es 12 de enero en Francia y 1 de diciembre en EE. UU.)."""
+    """One row of Transactions. The date is a serial number (shown with a date format), so it doesn't
+    depend on the Sheet's language ("12/01" is 12 January in France and 1 December in the US)."""
     return [
         description,
         float(amount),
@@ -136,7 +137,7 @@ def to_row(
     ]
 
 
-# ── Con la API (gspread) ───────────────────────────────────────────────────────────────
+# ── With the API (gspread) ─────────────────────────────────────────────────────────────
 
 
 def open_sheet(settings: Settings, sheet_id: str):
@@ -159,18 +160,27 @@ def _tab(spreadsheet, title: str, rows: int = 100, cols: int = 26):
 
 
 def _needs_semicolons(config) -> bool:
-    """Prueba una fórmula con coma en una celda libre de Config: si da error, el Sheet usa punto y coma."""
+    """Tries a formula with commas in a free cell of Config: if it fails, the Sheet uses semicolons."""
     config.update([["=IF(1=1,1,0)"]], "F1", value_input_option="USER_ENTERED")
     result = config.acell("F1").value
     config.batch_clear(["F1"])
     return result != "1"
 
 
+def needs_setup(spreadsheet) -> bool:
+    """A Sheet connected when the tabs were in Spanish: it has to be set up again before writing."""
+    return MOVES not in {tab.title for tab in spreadsheet.worksheets()}
+
+
 def setup(spreadsheet, transfer_categories: Sequence[str]) -> None:
-    """Crea (o repara) las 4 pestañas con sus encabezados, fórmulas y formato. Se puede repetir."""
+    """Creates (or repairs) the 4 tabs with their headers, formulas and formats. It can be repeated."""
     tabs = spreadsheet.worksheets()
-    # Un Sheet recién creado trae una pestaña vacía ("Hoja 1", "Sheet1"…): la uso para Movimientos.
-    if len(tabs) == 1 and tabs[0].title not in (MOVES, SUMMARY, METHODS, CONFIG) and not tabs[0].get("A1:B2"):
+    titles = {tab.title for tab in tabs}
+    for tab in tabs:
+        if (new := OLD_TITLES.get(tab.title)) and new not in titles:
+            tab.update_title(new)
+    # A new Sheet comes with one empty tab ("Sheet1", "Hoja 1"…): I use it for Transactions.
+    if len(tabs) == 1 and tabs[0].title not in (MOVES, SUMMARY, METHODS, CONFIG) and not any(tabs[0].get("A1:B2")):
         tabs[0].update_title(MOVES)
     moves = _tab(spreadsheet, MOVES, rows=1000, cols=12)
     summary, methods, config = _tab(spreadsheet, SUMMARY), _tab(spreadsheet, METHODS), _tab(spreadsheet, CONFIG)
@@ -182,7 +192,7 @@ def setup(spreadsheet, transfer_categories: Sequence[str]) -> None:
     config.batch_clear(["A1:F"])
     config.update(
         [
-            ["Moneda", "→ EUR", "", "Categorías de transferencia (no son gasto)"],
+            ["Currency", "→ EUR", "", "Transfer categories (not spending)"],
             ["PEN", '=GOOGLEFINANCE("CURRENCY:PENEUR")'],
             ["USD", '=GOOGLEFINANCE("CURRENCY:USDEUR")'],
             ["EUR", 1],
@@ -237,10 +247,10 @@ def setup(spreadsheet, transfer_categories: Sequence[str]) -> None:
                 number_format(moves, 1, 2, "NUMBER", "#,##0.00"),  # Amount
                 number_format(moves, 3, 4, "DATE", "dd/mm/yyyy"),  # Date
                 number_format(moves, 8, 9, "NUMBER", "#,##0.00"),  # EUR
-                # Los resúmenes: 2 decimales (la conversión a EUR da cosas como −850,6146116).
+                # The summaries: 2 decimals (converting to EUR gives things like −850.6146116).
                 number_format(summary, 1, 26, "NUMBER", "#,##0.00"),
                 number_format(methods, 1, 26, "NUMBER", "#,##0.00"),
-                # Ocultas: el id (para la máquina) y las auxiliares de las fórmulas.
+                # Hidden: the id (for the machine) and the formulas' helper columns.
                 {
                     "updateDimensionProperties": {
                         "range": {"sheetId": moves.id, "dimension": "COLUMNS", "startIndex": 7, "endIndex": 12},
@@ -268,12 +278,12 @@ def setup(spreadsheet, transfer_categories: Sequence[str]) -> None:
 
 
 def write_movements(spreadsheet, rows: list[list]) -> None:
-    """Reescribe los datos de Movimientos (A:H). Las columnas de fórmulas (I:L) no se tocan."""
+    """Rewrites the data in Transactions (A:H). The formula columns (I:L) are not touched."""
     moves = spreadsheet.worksheet(MOVES)
     needed = len(rows) + 100
     if moves.row_count < needed:
         moves.resize(rows=needed)
     moves.batch_clear([f"A2:H{moves.row_count}"])
     if rows:
-        # RAW: el texto se guarda tal cual. Una descripción que empiece con "=" nunca se vuelve fórmula.
+        # RAW: the text is stored as is. A description that starts with "=" never becomes a formula.
         moves.update(rows, f"A2:H{len(rows) + 1}", value_input_option="RAW")

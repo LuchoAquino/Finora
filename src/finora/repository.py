@@ -1,7 +1,7 @@
-"""Todas las lecturas y escrituras a Postgres pasan por aquí.
+"""Every read and write to Postgres goes through here.
 
-Así el bot y los importadores no escriben SQL: piden "dame los medios de pago de este usuario"
-o "guarda estos movimientos". Si mañana cambia el esquema, solo se toca este archivo.
+That way the bot and the importers write no SQL: they ask "give me this user's payment methods" or
+"save these transactions". If the schema changes tomorrow, only this file is touched.
 """
 
 import datetime as dt
@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from finora import duplicates
 from finora.db.models import Category, PaymentMethod, Transaction, User
 
-# Categorías con las que empieza un usuario nuevo (las de mi Notion, menos las muy personales).
-# Las marcadas True son movimientos entre cuentas propias: no cuentan como gasto.
+# Categories a new user starts with (the ones from my Notion, minus the very personal ones).
+# Those marked True are movements between one's own accounts: they don't count as spending.
 DEFAULT_CATEGORIES: dict[str, bool] = {
     "Food & Drinks": False,
     "Groceries": False,
@@ -25,16 +25,16 @@ DEFAULT_CATEGORIES: dict[str, bool] = {
     "Clothes": False,
     "Health Insurance": False,
     "Other": False,
-    "Abono": False,  # ingresos: sueldo, depósitos, devoluciones…
-    "Bank fees": False,  # ITF, comisiones, mantenimiento: es gasto real, así las cuentas cuadran
-    "Abono -> Tarjeta": True,
+    "Income": False,  # salary, deposits, refunds…
+    "Bank fees": False,  # taxes, commissions, maintenance: real spending, so that the accounts add up
+    "Own transfer": True,
     "Credit card payments": True,
 }
-DEFAULT_PAYMENT_METHODS = {"Efectivo": "EUR"}
+DEFAULT_PAYMENT_METHODS = {"Cash": "EUR"}
 
 
 async def ensure_user(session: AsyncSession, user_id: int) -> User:
-    """Devuelve el usuario y, si es nuevo, lo crea con las categorías y medios de pago iniciales."""
+    """Returns the user and, if new, creates them with the initial categories and payment methods."""
     user = await session.get(User, user_id)
     if user is None:
         user = User(id=user_id)
@@ -81,7 +81,7 @@ async def get_or_create_payment_method(
 async def save_payment_method(
     session: AsyncSession, user_id: int, name: str, default_currency: str, card_last4: str | None = None
 ) -> PaymentMethod:
-    """/medio: crea el medio de pago o actualiza su moneda y, si se da, los últimos 4 dígitos de la tarjeta."""
+    """/method: creates the payment method or updates its currency and, if given, the card's last 4 digits."""
     pm = await get_or_create_payment_method(session, user_id, name, default_currency)
     pm.default_currency = default_currency
     if card_last4:
@@ -90,7 +90,7 @@ async def save_payment_method(
 
 
 async def category_history(session: AsyncSession, user_id: int) -> list[tuple[str, int]]:
-    """(descripción, category_id) de todos mis movimientos: la materia prima de la ⭐."""
+    """(description, category_id) of all my transactions: the raw material of the ⭐."""
     rows = await session.execute(
         select(Transaction.description, Transaction.category_id).where(Transaction.user_id == user_id)
     )
@@ -105,7 +105,7 @@ async def file_already_imported(session: AsyncSession, user_id: int, file_hash: 
 
 
 async def file_import_info(session: AsyncSession, user_id: int, file_hash: str) -> tuple[int, dt.datetime] | None:
-    """Si ya guardé movimientos de este archivo (foto o PDF): cuántos y cuándo. Si no, None."""
+    """If I already saved transactions from this file (photo or PDF): how many and when. If not, None."""
     row = (
         await session.execute(
             select(func.count(Transaction.id), func.min(Transaction.created_at)).where(
@@ -117,7 +117,7 @@ async def file_import_info(session: AsyncSession, user_id: int, file_hash: str) 
 
 
 async def transactions_between(session: AsyncSession, user_id: int, start: dt.date, end: dt.date) -> list[Transaction]:
-    """Mis movimientos entre dos fechas (incluidas): la base para buscar duplicados."""
+    """My transactions between two dates (both included): the base for finding duplicates."""
     query = select(Transaction).where(Transaction.user_id == user_id, Transaction.date.between(start, end))
     return list(await session.scalars(query))
 
@@ -125,19 +125,19 @@ async def transactions_between(session: AsyncSession, user_id: int, start: dt.da
 async def find_duplicate(
     session: AsyncSession, user_id: int, date: dt.date, amount: Decimal, currency: str, method_id: int | None
 ) -> Transaction | None:
-    """El movimiento guardado que parece ser este mismo (regla de duplicates.py), o None."""
+    """The saved transaction that looks like this same one (rule in duplicates.py), or None."""
     margin = dt.timedelta(days=duplicates.MAX_DAYS)
     existing = await transactions_between(session, user_id, date - margin, date + margin)
     return duplicates.match([duplicates.Candidate(date, amount, currency, method_id)], existing)[0]
 
 
 async def delete_last(session: AsyncSession, user_id: int) -> list[Transaction]:
-    """Borra lo último que guardé con el bot: un movimiento, una transferencia (sus 2 patas) o un
-    lote entero de un PDF.
+    """Deletes the last thing I saved with the bot: a transaction, a transfer (its 2 legs) or a whole
+    batch from a PDF.
 
-    Todo lo que se guarda junto comparte `created_at` (Postgres pone el mismo now() a toda la
-    transacción), así que "lo último" = todas las filas con el created_at más reciente.
-    No toca lo importado de Notion: `/deshacer` es para corregir lo último que mandé.
+    Everything saved together shares its `created_at` (Postgres gives the same now() to the whole
+    database transaction), so "the last thing" = all the rows with the most recent created_at.
+    It doesn't touch what was imported from Notion: `/undo` is for correcting the last thing I sent.
     """
     last = await session.scalar(
         select(Transaction)
@@ -156,7 +156,7 @@ async def delete_last(session: AsyncSession, user_id: int) -> list[Transaction]:
 async def month_summary(
     session: AsyncSession, user_id: int, year: int, month: int
 ) -> list[tuple[str, str, Decimal, bool]]:
-    """(categoría, moneda, total, es_transferencia) del mes, ordenado de mayor a menor gasto."""
+    """(category, currency, total, is_transfer) of the month, from the most spent to the least."""
     total = func.sum(Transaction.amount)
     rows = await session.execute(
         select(Category.name, Transaction.currency, total, Category.is_transfer)
@@ -173,7 +173,7 @@ async def month_summary(
 
 
 async def sheet_rows(session: AsyncSession, user_id: int) -> list[list]:
-    """Todos mis movimientos como filas de la pestaña Movimientos, del más reciente al más antiguo."""
+    """All my transactions as rows of the Transactions tab, from the newest to the oldest."""
     from finora.sheets import to_row
 
     rows = await session.execute(

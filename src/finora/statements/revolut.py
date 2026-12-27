@@ -1,17 +1,17 @@
-"""Revolut (euros). Un solo listado para todo el periodo pedido.
+"""Revolut (euros). A single list for the whole requested period.
 
-Los montos vienen SIN signo, en dos columnas (sortant / entrant) seguidos del saldo corrido:
+Amounts come WITHOUT a sign, in two columns (sortant / entrant) followed by the running balance:
 
     15 nov. 2025
-    Sodexo                      ← descripción (1-2 líneas)
-    3,17€                       ← monto
-    24,83€                      ← saldo después del movimiento
-    À : Cafetería Central …        ← detalles (contraparte, tarjeta)
+    Sodexo                      ← description (1-2 lines)
+    3,17€                       ← amount
+    24,83€                      ← balance after the transaction
+    À : Cafétéria Centrale …    ← details (counterparty, card)
     Carte : 400000******4321
 
-El signo sale del saldo corrido: si saldo anterior − monto = saldo nuevo, salió dinero.
-Así no hace falta saber en qué columna está, y cada movimiento queda verificado uno a uno.
-Al final hay una sección "Renvoyé" (operaciones devueltas) que no mueve el saldo: se ignora.
+The sign comes from the running balance: if previous balance − amount = new balance, money went out.
+There is no need to know which column it is in, and each transaction is checked one by one.
+At the end there is a "Renvoyé" section (returned operations) that doesn't change the balance: ignored.
 """
 
 import datetime as dt
@@ -44,9 +44,9 @@ def _date(line: str) -> dt.date:
 
 def describe(description: str) -> str:
     if m := re.match(r"(?:To|Virement à\s*:?)\s+(.+)", description):
-        return f"Virement a {titlecase(m[1].strip())}"
+        return f"Transfer to {titlecase(m[1].strip())}"
     if m := re.match(r"(?:Paiement envoyé par|Virement de\s*:?)\s+(.+)", description):
-        return f"Virement de {titlecase(m[1].strip())}"
+        return f"Transfer from {titlecase(m[1].strip())}"
     return titlecase(description)
 
 
@@ -84,7 +84,7 @@ def parse(doc: pymupdf.Document) -> Statement:
         elif balance + amount == new_balance:
             signed = amount
         else:
-            raise SignError(f"El saldo no cuadra en el movimiento del {date}: {' '.join(desc)}")
+            raise SignError(f"The balance doesn't add up at the transaction of {date}: {' '.join(desc)}")
         balance = new_balance
         description = " ".join(desc)
         raw = " · ".join([description, *details])

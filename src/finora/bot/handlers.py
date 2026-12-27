@@ -1,23 +1,23 @@
-"""Qué hace el bot con cada mensaje y cada botón.
+"""What the bot does with each message and each button.
 
-Flujo de un mensaje:
-    audio ──▶ llm.transcribe (Whisper) ──┐
-    texto ───────────────────────────────┴▶ quick_parse (sin LLM) ─▶ ¿lo entendió? ─no─▶ llm.extract
-    foto  ──▶ llm.extract_image (visión) ─────────────────────────────────┐                  │
+Path of a message:
+    voice ──▶ llm.transcribe (Whisper) ──┐
+    text  ───────────────────────────────┴▶ quick_parse (no LLM) ─▶ understood? ──no──▶ llm.extract
+    photo ──▶ llm.extract_image (vision) ─────────────────────────────────┐                  │
                                                                           └────────┬─────────┘
                                                                                    ▼
-                                  un borrador por movimiento + ⭐ (CategorySuggester)
+                                  one draft per transaction + ⭐ (CategorySuggester)
                                                          ▼
-                                  tarjeta con botones de categoría
+                                  card with category buttons
                                                          ▼
-                        toco una categoría ──▶ ¿se parece a uno guardado? ──sí──▶ "¿Lo guardo igual?"
+                        I tap a category ──▶ looks like a saved one? ──yes──▶ "Save it anyway?"
                                                          │ no
                                                          ▼
-                                  se guarda en Postgres ──▶ "✅ Guardado"
+                                  saved to Postgres ──▶ "✅ Saved"
 
-Un PDF de estado de cuenta va por otro camino, sin IA (ver importers/statement.py):
-    PDF ──▶ statements.read_statement (¿cuadra?) ──▶ plan_import ──▶ informe de verificación (no guarda nada)
-        └─ solo si toco "Importar los que faltan": 🔁 repetidos ─▶ 🧺 grupos ─▶ ⭐ en lote ─▶ ❓ tarjetas
+A bank statement PDF takes another path, without AI (see importers/statement.py):
+    PDF ──▶ statements.read_statement (adds up?) ──▶ plan_import ──▶ check report (saves nothing)
+        └─ only if I tap "Import the missing": 🔁 repeated ─▶ 🧺 groups ─▶ ⭐ in one batch ─▶ ❓ cards
 """
 
 import asyncio
@@ -73,18 +73,18 @@ from finora.statements import UnknownStatement, read_statement
 
 log = logging.getLogger(__name__)
 router = Router()
-# Lo que espera un toque mío vive en Postgres (bot/pending.py): sobrevive a que el servidor se apague.
-pending: PendingStore[Draft] = PendingStore("draft")  # borradores esperando categoría
-photos: PendingStore[PhotoBatch] = PendingStore("photo")  # fotos esperando que confirme el medio de pago
-# Foto ya registrada: ¿leerla igual? Se guarda el file_id de Telegram (para volver a bajarla), no la foto.
+# Whatever waits for a tap lives in Postgres (bot/pending.py): it survives the server going to sleep.
+pending: PendingStore[Draft] = PendingStore("draft")  # drafts waiting for a category
+photos: PendingStore[PhotoBatch] = PendingStore("photo")  # photos waiting for me to confirm the payment method
+# Photo already logged: read it anyway? Telegram's file_id is stored (to download it again), not the photo.
 resent: PendingStore[tuple[str, str, str, str]] = PendingStore("resent")
-imports: PendingStore[StatementImport] = PendingStore("import")  # PDFs a medio revisar
+imports: PendingStore[StatementImport] = PendingStore("import")  # half-reviewed PDFs
 
-MAX_AUDIO_SECONDS = 120  # un gasto se dicta en segundos; más largo casi seguro no es un gasto
+MAX_AUDIO_SECONDS = 120  # saying an expense takes seconds; anything longer is almost certainly not one
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PDF_BYTES = 10 * 1024 * 1024
-# Groq deja ~7.000 tokens de imagen por minuto (≈2 fotos). Con este candado, un álbum de fotos
-# se procesa de a una en vez de todas a la vez y chocar con el límite.
+# Groq allows ~7,000 image tokens per minute (≈2 photos). With this lock, an album is processed one
+# photo at a time instead of all at once, which would hit the limit.
 vision_lock = asyncio.Lock()
 
 
@@ -97,22 +97,22 @@ def session() -> AsyncSession:
     return async_session_factory()()
 
 
-# ── Comandos ─────────────────────────────────────────────────────────────────────────────
+# ── Commands ─────────────────────────────────────────────────────────────────────────────
 
 
 @router.message(CommandStart())
-@router.message(Command("help", "ayuda"))
+@router.message(Command("help", "ayuda"))  # the Spanish names still work
 async def start(message: Message) -> None:
     uid = message.from_user.id
     if not allowed(uid):
-        await message.answer(f"Finora es privado por ahora 🔒\nTu id de Telegram es <code>{uid}</code>.")
+        await message.answer(f"Finora is private for now 🔒\nYour Telegram id is <code>{uid}</code>.")
         return
     async with session() as s, s.begin():
         await repository.ensure_user(s, uid)
-    await message.answer(f"{HELP}\n\nTu id: <code>{uid}</code>")
+    await message.answer(f"{HELP}\n\nYour id: <code>{uid}</code>")
 
 
-@router.message(Command("medios"))
+@router.message(Command("methods", "medios"))
 async def list_methods(message: Message) -> None:
     if not allowed(message.from_user.id):
         return
@@ -120,73 +120,73 @@ async def list_methods(message: Message) -> None:
         await repository.ensure_user(s, message.from_user.id)
         methods = await repository.payment_methods(s, message.from_user.id)
     lines = [
-        f"• {escape(m.name)} ({m.default_currency})" + (f" · tarjeta ****{m.card_last4}" if m.card_last4 else "")
+        f"• {escape(m.name)} ({m.default_currency})" + (f" · card ****{m.card_last4}" if m.card_last4 else "")
         for m in methods
     ]
     await message.answer(
-        "<b>Tus medios de pago</b>\n" + "\n".join(lines) + "\n\nAñade o edita uno: /medio Nombre MONEDA [últimos 4]"
+        "<b>Your payment methods</b>\n" + "\n".join(lines) + "\n\nAdd or edit one: /method Name CURRENCY [last 4]"
     )
 
 
-@router.message(Command("medio"))
+@router.message(Command("method", "medio"))
 async def add_method(message: Message, command: CommandObject) -> None:
     if not allowed(message.from_user.id):
         return
     parts = (command.args or "").split()
-    # Los últimos 4 dígitos son opcionales: sirven para reconocer la tarjeta en una boleta ("CB ****4821").
+    # The last 4 digits are optional: they help recognize the card on a receipt ("CB ****4821").
     last4 = parts.pop() if parts and len(parts[-1]) == 4 and parts[-1].isdigit() else None
     if len(parts) < 2 or parts[-1].upper() not in {"EUR", "PEN", "USD"}:
         await message.answer(
-            "Uso: <code>/medio Nombre MONEDA [últimos 4 dígitos]</code>\n"
-            "p. ej. <code>/medio Revolut EUR</code> o <code>/medio N26 EUR 4821</code>"
+            "Usage: <code>/method Name CURRENCY [last 4 digits]</code>\n"
+            "e.g. <code>/method Revolut EUR</code> or <code>/method N26 EUR 4821</code>"
         )
         return
     name, currency = " ".join(parts[:-1])[:50], parts[-1].upper()
     uid = message.from_user.id
     async with session() as s, s.begin():
         await repository.ensure_user(s, uid)
-        # "/medio n26 …" edita "N26" en vez de crear un duplicado con otras mayúsculas.
+        # "/method n26 …" edits "N26" instead of creating a duplicate with different capitals.
         existing = [m.name for m in await repository.payment_methods(s, uid)]
         name = next((n for n in existing if normalize(n) == normalize(name)), name)
         await repository.save_payment_method(s, uid, name, currency, last4)
-    extra = f" · tarjeta ****{last4}" if last4 else ""
-    await message.answer(f"✅ Medio de pago <b>{escape(name)}</b> ({currency}){extra} listo.")
+    extra = f" · card ****{last4}" if last4 else ""
+    await message.answer(f"✅ Payment method <b>{escape(name)}</b> ({currency}){extra} is ready.")
 
 
-@router.message(Command("deshacer"))
+@router.message(Command("undo", "deshacer"))
 async def undo(message: Message) -> None:
     if not allowed(message.from_user.id):
         return
     async with session() as s, s.begin():
         deleted = await repository.delete_last(s, message.from_user.id)
     if not deleted:
-        await message.answer("No hay nada que deshacer.")
+        await message.answer("There is nothing to undo.")
         return
     sheets_sync.schedule(message.from_user.id)
-    lines = [f"• {escape(t.description)} · {money(t.amount, t.currency)} · {t.date:%d/%m}" for t in deleted[:10]]
+    lines = [f"• {escape(t.description)} · {money(t.amount, t.currency)} · {t.date:%d %b}" for t in deleted[:10]]
     if len(deleted) > 10:
-        lines.append(f"… y {len(deleted) - 10} más (era un lote de un PDF)")
-    await message.answer(f"🗑 Borré {len(deleted)}:\n" + "\n".join(lines))
+        lines.append(f"… and {len(deleted) - 10} more (it was a batch from a PDF)")
+    await message.answer(f"🗑 Deleted {len(deleted)}:\n" + "\n".join(lines))
 
 
-@router.message(Command("conectar"))
+@router.message(Command("connect", "conectar"))
 async def connect_sheet(message: Message, command: CommandObject) -> None:
-    """/conectar <link del Sheet>: el bot arma las pestañas y escribe todos mis movimientos."""
+    """/connect <Sheet link>: the bot builds the tabs and writes all my transactions."""
     if not allowed(message.from_user.id):
         return
     account = sheets.service_account(get_settings())
     if not account:
-        await message.answer("😵 El bot no tiene configurada la cuenta de Google.")
+        await message.answer("😵 The bot has no Google account configured.")
         return
-    email = account["client_email"]  # con este correo hay que compartir el Sheet
+    email = account["client_email"]  # the Sheet has to be shared with this address
     sheet_id = sheets.sheet_id_from(command.args or "")
     if not sheet_id:
         await message.answer(
-            "📊 <b>Conectar tu Google Sheet</b>\n"
-            "1. Crea un Google Sheet vacío (sheets.new).\n"
-            f"2. Compártelo como <b>Editor</b> con:\n<code>{email}</code>\n"
-            "3. Mándame <code>/conectar</code> + el link del Sheet.\n\n"
-            "Yo armo las pestañas (Movimientos, Resumen, Por medio de pago, Config) y lo mantengo al día."
+            "📊 <b>Connect your Google Sheet</b>\n"
+            "1. Create an empty Google Sheet (sheets.new).\n"
+            f"2. Share it as <b>Editor</b> with:\n<code>{email}</code>\n"
+            "3. Send me <code>/connect</code> + the Sheet's link.\n\n"
+            "I'll build the tabs (Transactions, Summary, By payment method, Config) and keep them up to date."
         )
         return
     uid = message.from_user.id
@@ -195,22 +195,22 @@ async def connect_sheet(message: Message, command: CommandObject) -> None:
         count = await sheets_sync.sync_user(uid, sheet_id, setup=True)
     except sheets.SheetAccessError:
         await message.answer(
-            f"🔒 No puedo abrir ese Sheet. Compártelo como <b>Editor</b> con\n<code>{email}</code>\ny reintenta."
+            f"🔒 I can't open that Sheet. Share it as <b>Editor</b> with\n<code>{email}</code>\nand try again."
         )
         return
     except Exception:
-        log.exception("No pude preparar el Sheet")
-        await message.answer("😵 Abrí el Sheet pero no pude escribir en él. ¿Lo compartiste como Editor?")
+        log.exception("Could not set up the Sheet")
+        await message.answer("😵 I opened the Sheet but couldn't write to it. Did you share it as Editor?")
         return
     async with session() as s, s.begin():
         await repository.set_sheet(s, uid, sheet_id)
     await message.answer(
-        f"✅ Sheet conectado: escribí <b>{count}</b> movimientos.\n"
-        "Desde ahora se actualiza solo unos segundos después de cada cambio. Para forzarlo: /sincronizar"
+        f"✅ Sheet connected: I wrote <b>{count}</b> transactions.\n"
+        "From now on it updates itself a few seconds after each change. To force it: /sync"
     )
 
 
-@router.message(Command("sincronizar"))
+@router.message(Command("sync", "sincronizar"))
 async def resync_sheet(message: Message) -> None:
     if not allowed(message.from_user.id):
         return
@@ -218,18 +218,18 @@ async def resync_sheet(message: Message) -> None:
     try:
         count = await sheets_sync.sync_user(message.from_user.id, setup=True)
     except Exception:
-        log.exception("No pude sincronizar el Sheet")
+        log.exception("Could not sync the Sheet")
         await message.answer(
-            "😵 No pude escribir en tu Sheet. ¿Sigue compartido como Editor? Reconéctalo con /conectar"
+            "😵 I couldn't write to your Sheet. Is it still shared as Editor? Reconnect it with /connect"
         )
         return
     if count is None:
-        await message.answer("Todavía no conectaste un Sheet. Mira cómo con /conectar")
+        await message.answer("You haven't connected a Sheet yet. See how with /connect")
         return
-    await message.answer(f"✅ Sheet al día: {count} movimientos.")
+    await message.answer(f"✅ Sheet up to date: {count} transactions.")
 
 
-@router.message(Command("resumen"))
+@router.message(Command("summary", "resumen"))
 async def summary(message: Message) -> None:
     if not allowed(message.from_user.id):
         return
@@ -238,7 +238,7 @@ async def summary(message: Message) -> None:
         rows = await repository.month_summary(s, message.from_user.id, today.year, today.month)
     spent = [(n, c, a) for n, c, a, transfer in rows if not transfer and a < 0]
     if not spent:
-        await message.answer(f"Sin gastos registrados en {today:%m/%Y} todavía.")
+        await message.answer(f"No expenses logged in {today:%B %Y} yet.")
         return
     totals: dict[str, Decimal] = {}
     for _, cur, amount in spent:
@@ -246,15 +246,17 @@ async def summary(message: Message) -> None:
     lines = [f"• {escape(name)}: {money(amount, cur)}" for name, cur, amount in spent]
     total_line = " · ".join(money(v, k) for k, v in totals.items())
     await message.answer(
-        f"<b>Gastos de {today:%m/%Y}</b> (sin transferencias)\n" + "\n".join(lines) + f"\n\n<b>Total:</b> {total_line}"
+        f"<b>Spending in {today:%B %Y}</b> (transfers excluded)\n"
+        + "\n".join(lines)
+        + f"\n\n<b>Total:</b> {total_line}"
     )
 
 
-# ── Mensajes: texto, audio y fotos ─────────────────────────────────────────────────────
+# ── Messages: text, voice and photos ─────────────────────────────────────────────────────
 
 
 async def _context(uid: int):
-    """Lo que hace falta para interpretar un mensaje: mis medios, categorías e historial."""
+    """What is needed to interpret a message: my payment methods, categories and history."""
     async with session() as s, s.begin():
         await repository.ensure_user(s, uid)
         methods = await repository.payment_methods(s, uid)
@@ -266,13 +268,13 @@ async def _context(uid: int):
 async def _reject(message: Message) -> bool:
     if allowed(message.from_user.id):
         return False
-    await message.answer(f"Finora es privado por ahora 🔒 (tu id: <code>{message.from_user.id}</code>)")
+    await message.answer(f"Finora is private for now 🔒 (your id: <code>{message.from_user.id}</code>)")
     return True
 
 
 LLM_DOWN = (
-    "😵 No pude interpretarlo (la IA no responde o se acabó la cuota del día).\n"
-    "Prueba con el formato simple: <code>lidl 14.60 n26</code>"
+    "😵 I couldn't interpret it (the AI isn't responding or today's quota ran out).\n"
+    "Try the simple format: <code>lidl 14.60 n26</code>"
 )
 
 
@@ -285,25 +287,25 @@ async def on_text(message: Message) -> None:
 
 @router.message(F.voice | F.audio)
 async def on_voice(message: Message) -> None:
-    """Nota de voz → Whisper → el mismo camino que un texto escrito."""
+    """Voice note → Whisper → the same path as a written text."""
     if await _reject(message):
         return
     media = message.voice or message.audio
     if (media.duration or 0) > MAX_AUDIO_SECONDS:
-        await message.answer(f"🎙 El audio es muy largo (máx. {MAX_AUDIO_SECONDS} s). Díctame solo el gasto.")
+        await message.answer(f"🎙 The audio is too long (max. {MAX_AUDIO_SECONDS} s). Just tell me the expense.")
         return
     await message.bot.send_chat_action(message.chat.id, "typing")
-    audio = await message.bot.download(media.file_id)  # en memoria: el audio no se guarda en disco
+    audio = await message.bot.download(media.file_id)  # in memory: the audio is never written to disk
     filename = getattr(media, "file_name", None) or "voice.ogg"
     try:
         text = await transcribe(audio.read(), filename, get_settings())
     except LLMUnavailable:
-        await message.answer("😵 No pude transcribir el audio ahora. Escríbemelo, porfa.")
+        await message.answer("😵 I couldn't transcribe the audio right now. Please type it.")
         return
     if not text:
-        await message.answer("🎙 No entendí nada en el audio.")
+        await message.answer("🎙 I didn't understand anything in the audio.")
         return
-    await message.answer(f"🎙 <i>«{escape(text)}»</i>")  # para ver qué entendió Whisper
+    await message.answer(f"🎙 <i>“{escape(text)}”</i>")  # to see what Whisper understood
     await _handle_text(message, text, source="audio")
 
 
@@ -326,42 +328,42 @@ async def _handle_text(message: Message, text: str, source: str) -> None:
             await message.answer(LLM_DOWN)
             return
     if not drafts:
-        await message.answer("No encontré ningún gasto en tu mensaje. Ejemplo: <code>lidl 14.60 n26</code>")
+        await message.answer("I found no expense in your message. Example: <code>lidl 14.60 n26</code>")
         return
     await _send_drafts(message, uid, drafts, cats, history)
 
 
 @router.message(F.photo | (F.document & F.document.mime_type.startswith("image/")))
 async def on_photo(message: Message) -> None:
-    """Foto de una boleta o captura de la app del banco → modelo con visión."""
+    """Photo of a receipt or screenshot of the banking app → vision model."""
     if await _reject(message):
         return
     if message.photo:
-        file_id, mime = message.photo[-1].file_id, "image/jpeg"  # la última es la de mayor resolución
+        file_id, mime = message.photo[-1].file_id, "image/jpeg"  # the last one has the highest resolution
     else:
         if (message.document.file_size or 0) > MAX_IMAGE_BYTES:
-            await message.answer("📷 La imagen pesa demasiado (máx. 10 MB).")
+            await message.answer("📷 The image is too big (max. 10 MB).")
             return
         file_id, mime = message.document.file_id, message.document.mime_type
-    image = (await message.bot.download(file_id)).read()  # solo en memoria; nunca se guarda
-    file_hash = hashlib.sha256(image).hexdigest()  # la huella sí: para detectar reenvíos
+    image = (await message.bot.download(file_id)).read()  # in memory only; never stored
+    file_hash = hashlib.sha256(image).hexdigest()  # the fingerprint is: to detect photos sent twice
     uid = message.from_user.id
     async with session() as s:
         already = await repository.file_import_info(s, uid, file_hash)
     if already:
-        # Antes de gastar cuota de visión: esta misma foto ya pasó por el bot.
+        # Before spending vision quota: this very photo already went through the bot.
         resend_id = await resent.add(uid, (file_id, mime, message.caption or "", file_hash))
         count, when = already
         await message.answer(
-            f"📷 Esta misma foto ya la registraste el {when:%d/%m} ({count} movimiento{'s' if count > 1 else ''}).",
-            reply_markup=yes_no_keyboard(("📷 Leerla igual", f"rr|{resend_id}"), ("❌ No", f"rx|{resend_id}")),
+            f"📷 You already logged this same photo on {when:%d %b} ({count} transaction{'s' if count > 1 else ''}).",
+            reply_markup=yes_no_keyboard(("📷 Read it anyway", f"rr|{resend_id}"), ("❌ No", f"rx|{resend_id}")),
         )
         return
     await _read_photo(message, uid, image, mime, message.caption or "", file_hash)
 
 
 async def _read_photo(message: Message, uid: int, image: bytes, mime: str, caption: str, file_hash: str) -> None:
-    """`message` es el chat donde responder (en un botón, el mensaje del bot: por eso `uid` va aparte)."""
+    """`message` is the chat to answer in (on a button, the bot's own message: that's why `uid` is separate)."""
     await message.bot.send_chat_action(message.chat.id, "typing")
     settings = get_settings()
     today = repository.today(settings.timezone)
@@ -382,42 +384,42 @@ async def _read_photo(message: Message, uid: int, image: bytes, mime: str, capti
                 file_hash=file_hash,
             )
     except LLMUnavailable:
-        await message.answer("😵 No pude leer la imagen ahora (la IA no responde). Escríbeme el gasto, porfa.")
+        await message.answer("😵 I couldn't read the image (the AI isn't responding). Please type the expense.")
         return
     if not drafts:
         await message.answer(
-            "📷 No encontré una boleta ni movimientos en la imagen.\n"
-            "Si es un estado de cuenta, mándame el <b>PDF</b>: lo leo completo y compruebo los saldos."
+            "📷 I found no receipt or transactions in the image.\n"
+            "If it's a bank statement, send me the <b>PDF</b>: I read all of it and check the balances."
         )
         return
-    # Primero confirmo el medio de pago de TODA la foto (un toque); después, la categoría de cada movimiento.
+    # First I confirm the payment method of the WHOLE photo (one tap); then, each transaction's category.
     batch_id = await photos.add(uid, PhotoBatch(drafts))
     await message.answer(photo_summary(drafts), reply_markup=photo_confirm_keyboard(batch_id, drafts))
 
 
 async def _send_drafts(message: Message, user_id: int, drafts: list[Draft], cats: list[Category], history) -> None:
-    """Una tarjeta con botones de categoría por cada borrador. `message` es el chat donde se responde."""
+    """One card with category buttons per draft. `message` is the chat to answer in."""
     suggester = CategorySuggester(history)
     for d in drafts:
         pending_id = await pending.add(user_id, d)
         text, markup = _card_text(d), _category_markup(pending_id, d, cats, suggester)
         try:
             await message.answer(text, reply_markup=markup)
-        except TelegramRetryAfter as e:  # un PDF puede dejar decenas de tarjetas: Telegram pide esperar
+        except TelegramRetryAfter as e:  # a PDF can leave dozens of cards: Telegram asks to wait
             await asyncio.sleep(e.retry_after)
             await message.answer(text, reply_markup=markup)
 
 
 def _card_text(draft: Draft) -> str:
-    return card(draft) + "\n\n¿Categoría?"
+    return card(draft) + "\n\nCategory?"
 
 
 def _category_markup(pending_id: str, draft: Draft, cats: list[Category], suggester: CategorySuggester):
-    """Botones de categoría, con la ⭐ primero.
+    """Category buttons, with the ⭐ first.
 
-    - Una transferencia (2 patas) solo puede ir a categorías de transferencia.
-    - Un movimiento suelto ve primero las normales y al final las de transferencia: así un
-      "PAGO BANCA MOVIL" en la tarjeta (una sola pata) puede ir a "Credit card payments".
+    - A transfer (2 legs) can only go to transfer categories.
+    - A single transaction shows the normal ones first and the transfer ones last: that way a
+      "PAGO BANCA MOVIL" on the card (one leg only) can go to "Credit card payments".
     """
     if draft.kind == "transfer":
         main, extra = [c for c in cats if c.is_transfer], []
@@ -426,30 +428,30 @@ def _category_markup(pending_id: str, draft: Draft, cats: list[Category], sugges
     by_id = {c.id: c for c in main + extra}
     by_name = {c.name: c.id for c in main + extra}
     guess = by_name.get(draft.category_guess or "")
-    # Un movimiento de PDF ya trae su ⭐ decidida (reglas del banco > historial); el resto, como siempre.
+    # A transaction from a PDF comes with its ⭐ already decided (bank rules > history); the rest, as usual.
     starred = guess if draft.source == "pdf" and guess else suggester.suggest(draft.description) or guess
     starred = starred if starred in by_id else None
     main_ids = suggester.order([c.id for c in main], starred if starred in {c.id for c in main} else None)
     extra_ids = [c.id for c in extra if c.id != starred]
     if starred is not None and starred not in main_ids:
-        main_ids = [starred, *main_ids]  # la ⭐ es de transferencia: va primero igual
+        main_ids = [starred, *main_ids]  # the ⭐ is a transfer category: it still goes first
     return category_keyboard(pending_id, [by_id[i] for i in main_ids + extra_ids], starred)
 
 
-# ── Botones ──────────────────────────────────────────────────────────────────────────────
+# ── Buttons ──────────────────────────────────────────────────────────────────────────────
 
 
 async def _get(callback: CallbackQuery, pending_id: str):
     item = await pending.get(pending_id, callback.from_user.id)
     if item is None:
-        await callback.answer("Este borrador expiró. Vuelve a mandar el mensaje.", show_alert=True)
+        await callback.answer("This draft expired. Send the message again.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
     return item
 
 
 @router.callback_query(F.data.startswith("c|"))
 async def on_category(callback: CallbackQuery) -> None:
-    _, pending_id, category_id, *force = callback.data.split("|")  # "…|f" = guardar aunque parezca repetido
+    _, pending_id, category_id, *force = callback.data.split("|")  # "…|f" = save even if it looks repeated
     item = await _get(callback, pending_id)
     if item is None:
         return
@@ -459,7 +461,7 @@ async def on_category(callback: CallbackQuery) -> None:
     async with session() as s, s.begin():
         cat = await s.get(Category, int(category_id))
         if cat is None or cat.user_id != uid:
-            await callback.answer("Categoría no válida", show_alert=True)
+            await callback.answer("Invalid category", show_alert=True)
             return
         methods = {m.name: m for m in await repository.payment_methods(s, uid)}
         if not draft.duplicate_checked and draft.kind != "transfer":
@@ -478,12 +480,12 @@ async def on_category(callback: CallbackQuery) -> None:
         s.add_all(_to_transactions(draft, uid, cat.id, methods))
     sheets_sync.schedule(uid)
     await pending.pop(pending_id)
-    await callback.message.edit_text(f"{card(item.value)}\n\n✅ Guardado · <b>{escape(cat.name)}</b>")
-    await callback.answer("Guardado")
+    await callback.message.edit_text(f"{card(item.value)}\n\n✅ Saved · <b>{escape(cat.name)}</b>")
+    await callback.answer("Saved")
 
 
 def _to_transactions(draft: Draft, user_id: int, category_id: int, methods: dict[str, PaymentMethod]):
-    """Borrador → filas de `transactions`. Una transferencia son 2 filas con el mismo transfer_id."""
+    """Draft → rows of `transactions`. A transfer is 2 rows with the same transfer_id."""
 
     def row(amount: Decimal, method_name: str | None, transfer_id: uuid.UUID | None = None) -> Transaction:
         method = methods.get(method_name) if method_name else None
@@ -557,20 +559,20 @@ async def on_back(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
-# ── Botones de la confirmación de una foto ───────────────────────────────────────────────
+# ── Buttons to confirm a photo ───────────────────────────────────────────────────────────
 
 
 async def _get_batch(callback: CallbackQuery, batch_id: str) -> PhotoBatch | None:
     item = await photos.get(batch_id, callback.from_user.id)
     if item is None:
-        await callback.answer("Esta foto expiró. Vuelve a mandarla.", show_alert=True)
+        await callback.answer("This photo expired. Send it again.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
         return None
     return item.value
 
 
 async def _release_batch(callback: CallbackQuery, batch_id: str, batch: PhotoBatch) -> None:
-    """Medio confirmado: cierro la pregunta de la foto y mando la tarjeta de cada movimiento."""
+    """Payment method confirmed: close the photo's question and send one card per transaction."""
     await photos.pop(batch_id)
     await callback.message.edit_text(photo_summary(batch.drafts, PHOTO_CONFIRMED))
     _, cats, history = await _context(callback.from_user.id)
@@ -598,7 +600,7 @@ async def on_photo_pick(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("fm|"))
 async def on_photo_method(callback: CallbackQuery) -> None:
-    """Elegí otro medio para la foto: se aplica a todos sus movimientos."""
+    """I chose another payment method for the photo: it applies to all its transactions."""
     _, batch_id, method_id = callback.data.split("|")
     batch = await _get_batch(callback, batch_id)
     if batch is None:
@@ -611,7 +613,7 @@ async def on_photo_method(callback: CallbackQuery) -> None:
         if d.kind == "transfer":
             continue
         d.payment_method = method.name if method else None
-        d.method_hint = "lo elegiste tú" if method else None
+        d.method_hint = "you chose it" if method else None
         if method and not d.currency_explicit:
             d.currency = method.default_currency
     await _release_batch(callback, batch_id, batch)
@@ -630,7 +632,7 @@ async def on_photo_discard(callback: CallbackQuery) -> None:
     _, batch_id = callback.data.split("|")
     if batch := await _get_batch(callback, batch_id):
         await photos.pop(batch_id)
-        await callback.message.edit_text(f"<s>{photo_summary(batch.drafts, tail='')}</s>\n\n❌ Foto descartada")
+        await callback.message.edit_text(f"<s>{photo_summary(batch.drafts, tail='')}</s>\n\n❌ Photo discarded")
         await callback.answer()
 
 
@@ -641,11 +643,11 @@ async def on_discard(callback: CallbackQuery) -> None:
     if item is None:
         return
     await pending.pop(pending_id)
-    await callback.message.edit_text(f"<s>{card(item.value)}</s>\n\n❌ Descartado")
+    await callback.message.edit_text(f"<s>{card(item.value)}</s>\n\n❌ Discarded")
     await callback.answer()
 
 
-# ── Foto reenviada ───────────────────────────────────────────────────────────────────────
+# ── Photo sent again ─────────────────────────────────────────────────────────────────────
 
 
 @router.callback_query(F.data.startswith("rr|") | F.data.startswith("rx|"))
@@ -654,32 +656,32 @@ async def on_resent_photo(callback: CallbackQuery) -> None:
     item = await resent.get(resend_id, callback.from_user.id)
     await resent.pop(resend_id)
     if item is None:
-        await callback.answer("Expiró. Vuelve a mandar la foto.", show_alert=True)
+        await callback.answer("It expired. Send the photo again.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
         return
     await callback.answer()
     if action == "rx":
-        await callback.message.edit_text(callback.message.html_text + "\n\n👍 No la leo.")
+        await callback.message.edit_text(callback.message.html_text + "\n\n👍 I won't read it.")
         return
     await callback.message.edit_reply_markup(reply_markup=None)
     file_id, mime, caption, file_hash = item.value
-    image = (await callback.bot.download(file_id)).read()  # Telegram guarda la foto: se vuelve a bajar
+    image = (await callback.bot.download(file_id)).read()  # Telegram keeps the photo: download it again
     await _read_photo(callback.message, callback.from_user.id, image, mime, caption, file_hash)
 
 
-# ── Estados de cuenta en PDF ──────────────────────────────────────────────────────────────
+# ── Bank statement PDFs ──────────────────────────────────────────────────────────────────
 
 
 @router.message(F.document & (F.document.mime_type == "application/pdf"))
 async def on_pdf(message: Message) -> None:
-    """PDF del banco → se lee con código (sin IA), se verifica contra los saldos y se revisa por etapas."""
+    """Bank PDF → read by code (no AI), checked against the balances and reviewed in stages."""
     if await _reject(message):
         return
     if (message.document.file_size or 0) > MAX_PDF_BYTES:
-        await message.answer("📄 El PDF pesa demasiado (máx. 10 MB).")
+        await message.answer("📄 The PDF is too big (max. 10 MB).")
         return
     await message.bot.send_chat_action(message.chat.id, "typing")
-    pdf = (await message.bot.download(message.document.file_id)).read()  # en memoria; nunca se guarda
+    pdf = (await message.bot.download(message.document.file_id)).read()  # in memory; never stored
     file_hash = hashlib.sha256(pdf).hexdigest()
     try:
         statement = read_statement(pdf)
@@ -687,22 +689,22 @@ async def on_pdf(message: Message) -> None:
         await message.answer(f"📄 {escape(str(e))}")
         return
     except Exception:
-        log.exception("No pude leer el PDF")
-        await message.answer("📄 Reconocí el banco, pero no pude leer el PDF (¿cambió el formato?). No guardé nada.")
+        log.exception("Could not read the PDF")
+        await message.answer("📄 I know the bank, but couldn't read the PDF (new format?). I saved nothing.")
         return
     if not statement.lines:
-        await message.answer(f"📄 {escape(statement.bank)}: no encontré movimientos en este PDF.")
+        await message.answer(f"📄 {escape(statement.bank)}: I found no transactions in this PDF.")
         return
     if not statement.ok:
         bad = [p for p in statement.periods if not p.ok]
         lines = [
-            f"• {p.start:%d/%m}–{p.end:%d/%m}: {money(p.opening, p.currency or statement.currency)} + "
+            f"• {p.start:%d %b} – {p.end:%d %b}: {money(p.opening, p.currency or statement.currency)} + "
             f"{money(p.total, p.currency or statement.currency)} ≠ {money(p.closing, p.currency or statement.currency)}"
             for p in bad
         ]
         await message.answer(
-            f"❌ <b>{escape(statement.bank)}</b>: lo que leí no cuadra con los saldos del banco en "
-            f"{len(bad)} periodo(s), así que no guardo nada:\n" + "\n".join(lines)
+            f"❌ <b>{escape(statement.bank)}</b>: what I read doesn't add up to the bank's balances in "
+            f"{len(bad)} period(s), so I'm saving nothing:\n" + "\n".join(lines)
         )
         return
 
@@ -742,10 +744,10 @@ def _advance(plan: StatementImport) -> None:
 
 
 async def _show_stage(message: Message, uid: int, import_id: str, plan: StatementImport, edit: bool) -> None:
-    """Muestra la pregunta de la etapa en curso (editando el mensaje o en uno nuevo) o termina.
+    """Shows the current stage's question (editing the message or in a new one), or finishes.
 
-    Etapas: report (informe, no guarda nada) → dups (✅) → groups (🧺) → starred (⭐) → done (❓ tarjetas).
-    Las etapas sin nada que preguntar se saltan solas.
+    Stages: report (saves nothing) → dups (✅) → groups (🧺) → starred (⭐) → done (❓ cards).
+    Stages with nothing to ask are skipped.
     """
     while plan.stage != "done" and not _has_work(plan):
         _advance(plan)
@@ -753,7 +755,7 @@ async def _show_stage(message: Message, uid: int, import_id: str, plan: Statemen
         text, pages = report_text(plan)
         markup = report_keyboard(import_id, plan, pages)
         if markup is None:
-            await imports.pop(import_id)  # todo cuadra y no hay nada que importar: fin
+            await imports.pop(import_id)  # everything matches and there is nothing to import: the end
     elif plan.stage == "dups" and plan.one_by_one:
         async with session() as s:
             names = {m.id: m.name for m in await repository.payment_methods(s, uid)}
@@ -773,7 +775,7 @@ async def _show_stage(message: Message, uid: int, import_id: str, plan: Statemen
         await _finish_import(message, uid, import_id, plan)
         return
     if markup is not None:
-        await imports.save(import_id, plan)  # todos los botones de un PDF pasan por aquí: se guarda el avance
+        await imports.save(import_id, plan)  # every button of a PDF goes through here: progress is saved
     if edit:
         await message.edit_text(text, reply_markup=markup)
     else:
@@ -781,7 +783,7 @@ async def _show_stage(message: Message, uid: int, import_id: str, plan: Statemen
 
 
 async def _next_stage(callback: CallbackQuery, import_id: str, plan: StatementImport, closing: str | None) -> None:
-    """Cierra la pregunta actual (con `closing`, o solo quitando los botones) y pasa a la siguiente etapa."""
+    """Closes the current question (with `closing`, or just removing the buttons) and moves to the next stage."""
     if closing is None:
         await callback.message.edit_reply_markup(reply_markup=None)
     else:
@@ -792,11 +794,11 @@ async def _next_stage(callback: CallbackQuery, import_id: str, plan: StatementIm
 
 async def _finish_import(message: Message, uid: int, import_id: str, plan: StatementImport) -> None:
     await imports.pop(import_id)
-    parts = [f"✅ <b>{escape(plan.statement.bank)}</b>: guardé {plan.saved}"]
+    parts = [f"✅ <b>{escape(plan.statement.bank)}</b>: saved {plan.saved}"]
     if plan.skipped:
-        parts.append(f"{plan.skipped} ya estaban anotados")
+        parts.append(f"{plan.skipped} were already logged")
     if plan.unsure:
-        parts.append(f"faltan {len(plan.unsure)}: elige su categoría 👇")
+        parts.append(f"{len(plan.unsure)} left: pick their category 👇")
     await message.answer(" · ".join(parts))
     if plan.unsure:
         _, cats, history = await _context(uid)
@@ -806,7 +808,7 @@ async def _finish_import(message: Message, uid: int, import_id: str, plan: State
 async def _get_import(callback: CallbackQuery, import_id: str) -> StatementImport | None:
     item = await imports.get(import_id, callback.from_user.id)
     if item is None:
-        await callback.answer("Esta importación expiró o ya terminó. Vuelve a mandar el PDF.", show_alert=True)
+        await callback.answer("This import expired or already finished. Send the PDF again.", show_alert=True)
         await callback.message.edit_reply_markup(reply_markup=None)
         return None
     return item.value
@@ -828,7 +830,7 @@ async def on_import_page(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("si|"))
 async def on_import_report(callback: CallbackQuery) -> None:
-    """Después del informe: importar lo que falta, o quedarse solo con la verificación."""
+    """After the report: import what is missing, or keep it as a check only."""
     _, import_id, action = callback.data.split("|")
     plan = await _get_import(callback, import_id)
     if plan is None or plan.stage != "report":
@@ -837,14 +839,14 @@ async def on_import_report(callback: CallbackQuery) -> None:
     if action == "no":
         await imports.pop(import_id)
         await callback.message.edit_reply_markup(reply_markup=None)
-        await callback.message.answer("👍 Solo verificación: no guardé nada.")
+        await callback.message.answer("👍 Check only: I saved nothing.")
         return
-    await _next_stage(callback, import_id, plan, closing=None)  # el informe queda como registro
+    await _next_stage(callback, import_id, plan, closing=None)  # the report stays as a record
 
 
 @router.callback_query(F.data.startswith("sd|"))
 async def on_import_duplicates(callback: CallbackQuery) -> None:
-    """Lista de repetidos: o son todos los mismos, o los reviso uno por uno."""
+    """List of repeated ones: either they are all the same, or I review them one by one."""
     _, import_id, action = callback.data.split("|")
     plan = await _get_import(callback, import_id)
     if plan is None or plan.stage != "dups":
@@ -852,7 +854,7 @@ async def on_import_duplicates(callback: CallbackQuery) -> None:
     await callback.answer()
     if action == "all":
         plan.skipped += len(plan.duplicates)
-        await _next_stage(callback, import_id, plan, f"🔁 {len(plan.duplicates)} ya estaban anotados: no los importo.")
+        await _next_stage(callback, import_id, plan, f"🔁 {len(plan.duplicates)} already logged: not imported.")
     else:
         plan.one_by_one, plan.index = True, 0
         await _show_stage(callback.message, callback.from_user.id, import_id, plan, edit=True)
@@ -860,7 +862,7 @@ async def on_import_duplicates(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("sw|"))
 async def on_import_duplicate_one(callback: CallbackQuery) -> None:
-    """Uno por uno: "es el mismo" (no se importa) o "es otro" (pasa a elegir categoría)."""
+    """One by one: "it's the same" (not imported) or "it's another" (moves on to pick a category)."""
     _, import_id, action = callback.data.split("|")
     plan = await _get_import(callback, import_id)
     if plan is None or plan.stage != "dups" or not plan.one_by_one or plan.index >= len(plan.duplicates):
@@ -881,15 +883,15 @@ async def on_import_duplicate_one(callback: CallbackQuery) -> None:
     if plan.index < total:
         await _show_stage(callback.message, uid, import_id, plan, edit=True)
         return
-    pending_ids = {id(d) for d in plan.unsure} | {id(d) for d, _ in plan.starred}  # por identidad, no por ==
+    pending_ids = {id(d) for d in plan.unsure} | {id(d) for d, _ in plan.starred}  # by identity, not by ==
     others = sum(1 for d, _ in plan.duplicates if id(d) in pending_ids)
-    closing = f"🔁 Repetidos revisados: {total - others} ya estaban" + (f", {others} son nuevos." if others else ".")
+    closing = f"🔁 Repeated ones reviewed: {total - others} already logged" + (f", {others} new." if others else ".")
     await _next_stage(callback, import_id, plan, closing)
 
 
 @router.callback_query(F.data.startswith("sg|"))
 async def on_import_groups(callback: CallbackQuery) -> None:
-    """Lista de grupos (varios cargos = un registro mío): o son todos correctos, o uno por uno."""
+    """List of groups (several charges = one entry of mine): either all are right, or one by one."""
     _, import_id, action = callback.data.split("|")
     plan = await _get_import(callback, import_id)
     if plan is None or plan.stage != "groups":
@@ -898,7 +900,7 @@ async def on_import_groups(callback: CallbackQuery) -> None:
     if action == "all":
         charges = sum(len(ds) for _, ds in plan.groups)
         plan.skipped += charges
-        await _next_stage(callback, import_id, plan, f"🧺 {charges} cargos ya estaban en tus registros agrupados.")
+        await _next_stage(callback, import_id, plan, f"🧺 {charges} charges were already in your combined entries.")
     else:
         plan.one_by_one, plan.index = True, 0
         await _show_stage(callback.message, callback.from_user.id, import_id, plan, edit=True)
@@ -906,7 +908,7 @@ async def on_import_groups(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("sh|"))
 async def on_import_group_one(callback: CallbackQuery) -> None:
-    """Un grupo: "sí, es mi registro" (sus cargos no se importan) o "no, son otros" (pasan a importarse)."""
+    """One group: "yes, that's my entry" (its charges are not imported) or "no" (they move on to be imported)."""
     _, import_id, action = callback.data.split("|")
     plan = await _get_import(callback, import_id)
     if plan is None or plan.stage != "groups" or not plan.one_by_one or plan.index >= len(plan.groups):
@@ -927,12 +929,12 @@ async def on_import_group_one(callback: CallbackQuery) -> None:
     if plan.index < total:
         await _show_stage(callback.message, uid, import_id, plan, edit=True)
         return
-    await _next_stage(callback, import_id, plan, f"🧺 Grupos revisados ({total}).")
+    await _next_stage(callback, import_id, plan, f"🧺 Groups reviewed ({total}).")
 
 
 @router.callback_query(F.data.startswith("ss|"))
 async def on_import_starred(callback: CallbackQuery) -> None:
-    """Los nuevos con ⭐: se guardan todos juntos, o pasan a tarjetas individuales."""
+    """New ones with a ⭐: saved all together, or moved to individual cards."""
     _, import_id, action = callback.data.split("|")
     plan = await _get_import(callback, import_id)
     if plan is None or plan.stage != "starred":
@@ -940,16 +942,16 @@ async def on_import_starred(callback: CallbackQuery) -> None:
     await callback.answer()
     uid = callback.from_user.id
     if action == "save":
-        async with session() as s, s.begin():  # una sola transacción: /deshacer borra el lote entero
+        async with session() as s, s.begin():  # a single database transaction: /undo deletes the whole batch
             methods = {m.name: m for m in await repository.payment_methods(s, uid)}
             for draft, category_id in plan.starred:
                 s.add_all(_to_transactions(draft, uid, category_id, methods))
         sheets_sync.schedule(uid)
         plan.saved += len(plan.starred)
-        closing = f"⭐ Guardé {len(plan.starred)} con su ⭐. (/deshacer los borra todos juntos)"
+        closing = f"⭐ Saved {len(plan.starred)} with their ⭐. (/undo deletes them all together)"
     else:
-        plan.unsure = [d for d, _ in plan.starred] + plan.unsure  # con su ⭐ marcada en la tarjeta
-        closing = f"⭐ Los {len(plan.starred)} con ⭐ van uno por uno, abajo."
+        plan.unsure = [d for d, _ in plan.starred] + plan.unsure  # with their ⭐ marked on the card
+        closing = f"⭐ The {len(plan.starred)} with a ⭐ go one by one, below."
     plan.starred = []
     await _next_stage(callback, import_id, plan, closing)
 
@@ -959,6 +961,6 @@ async def on_import_cancel(callback: CallbackQuery) -> None:
     _, import_id = callback.data.split("|")
     if plan := await _get_import(callback, import_id):
         await imports.pop(import_id)
-        extra = f" Ya había guardado {plan.saved}: /deshacer los borra." if plan.saved else " No guardé nada."
-        await callback.message.edit_text(f"❌ Importación de {escape(plan.statement.bank)} cancelada.{extra}")
+        extra = f" {plan.saved} were already saved: /undo deletes them." if plan.saved else " I saved nothing."
+        await callback.message.edit_text(f"❌ Import from {escape(plan.statement.bank)} cancelled.{extra}")
         await callback.answer()

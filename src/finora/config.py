@@ -1,11 +1,11 @@
-"""Configuración de Finora, leída de variables de entorno o del archivo `.env`.
+"""Finora's settings, read from environment variables or from the `.env` file.
 
-Todo secreto (tokens, claves, URL de la base de datos) vive aquí y en ningún otro
-sitio del código. Los campos son opcionales para que el proyecto arranque aunque
-falte alguna cuenta todavía: cada parte del código comprueba lo que necesita.
+Every secret (tokens, keys, the database URL) lives here and nowhere else in the code. The fields are
+optional so that the project starts even if some account is still missing: each part of the code
+checks what it needs.
 
-FINORA_ENV_FILE dice qué archivo leer (por defecto, `.env`): con `secrets/prod.env`, las migraciones
-se aplican a la base de producción. En Render no hay archivo, solo variables de entorno.
+FINORA_ENV_FILE says which file to read (`.env` by default): with `secrets/prod.env`, migrations are
+applied to the production database. On Render there is no file, only environment variables.
 """
 
 import os
@@ -21,48 +21,48 @@ class Settings(BaseSettings):
         env_file=os.environ.get("FINORA_ENV_FILE", ".env"), env_file_encoding="utf-8", extra="ignore"
     )
 
-    # Base de datos: Postgres local (docker compose) en desarrollo, Neon en producción.
-    # Formato SQLAlchemy con el driver psycopg 3, que sirve tanto en modo síncrono como asíncrono.
+    # Database: local Postgres (docker compose) in development, Neon in production.
+    # SQLAlchemy format with the psycopg 3 driver, which works both in sync and async mode.
     database_url: str = "postgresql+psycopg://finora:finora@localhost:5434/finora"
 
-    # Telegram: el token que da @BotFather.
+    # Telegram: the token given by @BotFather.
     telegram_bot_token: SecretStr | None = None
-    # Ids de Telegram que pueden usar el bot, separados por comas. Vacío = cualquiera.
-    # Así nadie más gasta mi cuota de Groq. En producción es obligatorio.
+    # Telegram ids that can use the bot, separated by commas. Empty = anyone.
+    # That way nobody else spends my Groq quota. Required in production.
     allowed_user_ids: str = ""
 
-    # LLM: Groq (principal) y Gemini (respaldo). Nombres "proveedor/modelo" (ver finora.llm_client).
+    # LLM: Groq (main) and Gemini (fallback). Names are "provider/model" (see finora.llm_client).
     groq_api_key: SecretStr | None = None
     gemini_api_key: SecretStr | None = None
     llm_text_model: str = "groq/openai/gpt-oss-20b"
-    llm_fallback_model: str = "gemini/gemini-flash-lite-latest"  # respaldo de texto y visión
-    llm_vision_model: str = "groq/qwen/qwen3.8-27b"  # el único de Groq que lee imágenes
+    llm_fallback_model: str = "gemini/gemini-flash-lite-latest"  # fallback for text and vision
+    llm_vision_model: str = "groq/qwen/qwen3.8-27b"  # the only one on Groq that reads images
     llm_audio_model: str = "groq/whisper-large-v3-turbo"
-    llm_audio_fallback_model: str = "groq/whisper-large-v3"  # otra cuota diaria en Groq
+    llm_audio_fallback_model: str = "groq/whisper-large-v3"  # a separate daily quota on Groq
 
-    # Mis nombres tal como salen en los estados de cuenta, separados por comas (p. ej.
-    # "Perez Gomez, Juan Perez"). Una transferencia a/de esos nombres es entre mis cuentas
-    # (⭐ "Abono -> Tarjeta"). Vive en .env y no en el código: es un dato personal.
+    # My names as they appear in the bank statements, separated by commas (e.g. "Perez Gomez,
+    # Juan Perez"). A transfer to/from those names is between my own accounts (⭐ "Own transfer").
+    # It lives in .env and not in the code: it is personal data.
     own_names: str = ""
 
-    # Moneda y zona horaria por defecto ("hoy" y "ayer" dependen de dónde estoy).
+    # Default currency and time zone ("today" and "yesterday" depend on where I am).
     default_currency: str = "EUR"
     timezone: str = "Europe/Paris"
 
-    # Google Sheets: la cuenta de servicio, como archivo JSON (en mi PC) o ese mismo JSON en base64
-    # (en Render, donde solo hay variables de entorno). Y un Sheet de prueba compartido con ella.
+    # Google Sheets: the service account, as a JSON file (on my PC) or that same JSON in base64 (on
+    # Render, where there are only environment variables). And a test Sheet shared with it.
     google_service_account_file: Path = Path("secrets/google-service-account.json")
     google_service_account_base64: SecretStr | None = None
     google_test_sheet_url: str | None = None
 
-    # Modo webhook (producción). Las dos las pone Render: la URL pública del servicio y el puerto.
+    # Webhook mode (production). Render sets both: the service's public URL and the port.
     render_external_url: str | None = None
     port: int = 8080
 
     @field_validator("database_url")
     @classmethod
     def _use_psycopg3(cls, url: str) -> str:
-        """Acepta "postgresql://…" (el formato de Neon) y le indica a SQLAlchemy el driver psycopg 3."""
+        """Accepts "postgresql://…" (Neon's format) and tells SQLAlchemy to use the psycopg 3 driver."""
         for prefix in ("postgresql://", "postgres://"):
             if url.startswith(prefix):
                 return "postgresql+psycopg://" + url.removeprefix(prefix)
@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     @property
     def psycopg_url(self) -> str:
-        """La misma URL en el formato que entiende psycopg directamente (sin "+psycopg")."""
+        """The same URL in the format psycopg understands directly (without "+psycopg")."""
         return self.database_url.replace("postgresql+psycopg://", "postgresql://", 1)
 
     @property

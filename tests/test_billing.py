@@ -4,7 +4,7 @@ import pytest
 
 from finora.billing import closing_date, statement_date
 
-# Fechas de cierre impresas en los cronogramas oficiales de la Visa BCP ("Cierre de Facturación 10").
+# Closing dates printed in the official schedules of the BCP Visa ("Cierre de Facturación 10").
 BCP_CLOSINGS = {
     2025: [10, 10, 10, 10, 9, 10, 10, 8, 10, 10, 10, 10],
     2026: [9, 10, 10, 10, 8, 10, 10, 10, 10, 9, 10, 10],
@@ -22,10 +22,10 @@ def test_purchase_on_closing_day_belongs_to_that_cycle():
 
 
 def test_purchase_after_early_closing_goes_to_next_cycle():
-    # Mayo 2026 cierra el viernes 8 (el 10 es domingo): una compra del 9 va al ciclo de junio.
+    # May 2026 closes on Friday 8 (the 10th is a Sunday): a purchase on the 9th goes to June's cycle.
     assert statement_date(date(2026, 5, 9)) == date(2026, 6, 10)
 
 
 def test_december_purchase_rolls_into_january():
-    # Enero 2026 cierra el viernes 9 (el 10 es sábado).
+    # January 2026 closes on Friday 9 (the 10th is a Saturday).
     assert statement_date(date(2025, 12, 15)) == date(2026, 1, 9)

@@ -1,14 +1,13 @@
-"""Texto → borrador de movimiento.
+"""Text → draft of a transaction. It understands English and Spanish.
 
-Dos caminos:
-1. **Rápido (este archivo, sin LLM):** mensajes simples como "lidl 14.60 n26",
-   "almuerzo 18 soles efectivo ayer" o "+500 sueldo bnp". Es instantáneo, exacto y gratis:
-   no gasta cuota de Groq (100 peticiones al día).
-2. **LLM (finora/llm.py):** todo lo que el camino rápido no entiende con seguridad
-   (varios montos, "le pasé 10 a N26 desde BNP", "me devolvieron…").
+Two paths:
+1. **Fast (this file, no LLM):** simple messages like "lidl 14.60 n26", "lunch 18 soles cash
+   yesterday" or "+500 sueldo bnp". It is instant, exact and free: it spends no Groq quota.
+2. **LLM (finora/llm.py):** everything the fast path doesn't understand for sure
+   (several amounts, "I moved 10 to N26 from BNP", "they paid me back…").
 
-Regla de oro del camino rápido: ante la duda, devuelve None y deja que decida el LLM.
-Mejor gastar una petición que guardar un monto equivocado.
+Golden rule of the fast path: when in doubt, return None and let the LLM decide.
+Better to spend a request than to save a wrong amount.
 """
 
 import datetime as dt
@@ -23,22 +22,22 @@ Kind = Literal["expense", "income", "transfer"]
 
 @dataclass
 class Draft:
-    """Un movimiento propuesto, todavía sin confirmar ni categoría elegida."""
+    """A proposed transaction, still not confirmed and without a chosen category."""
 
     description: str
-    amount: Decimal  # siempre positivo aquí; el signo lo da `kind`
+    amount: Decimal  # always positive here; `kind` gives the sign
     currency: str
     date: dt.date
     kind: Kind = "expense"
-    payment_method: str | None = None  # nombre de uno de mis medios de pago
-    to_payment_method: str | None = None  # solo transferencias: a dónde va el dinero
-    category_guess: str | None = None  # la categoría que propone el LLM, si la hay
-    currency_explicit: bool = False  # True si el mensaje dijo la moneda ("soles", "€")
+    payment_method: str | None = None  # the name of one of my payment methods
+    to_payment_method: str | None = None  # transfers only: where the money goes
+    category_guess: str | None = None  # the category proposed by the LLM, if any
+    currency_explicit: bool = False  # True if the message said the currency ("soles", "€")
     raw_text: str = ""
     source: str = "text"  # text / audio / photo
-    file_hash: str | None = None  # sha256 de la foto: para detectar reenvíos
-    method_hint: str | None = None  # foto: por qué se eligió el medio ("la imagen dice ****1234")
-    duplicate_checked: bool = False  # True si ya pasó por la pregunta de duplicados
+    file_hash: str | None = None  # sha256 of the photo: to detect the same one sent again
+    method_hint: str | None = None  # photo: why this method was chosen ("the image says ****1234")
+    duplicate_checked: bool = False  # True if it already went through the duplicate question
 
     @property
     def signed_amount(self) -> Decimal:
@@ -48,36 +47,44 @@ class Draft:
 CURRENCY_WORDS = {
     "EUR": {"€", "eur", "euro", "euros"},
     "PEN": {"s/", "s/.", "sol", "soles", "pen"},
-    "USD": {"$", "usd", "dolar", "dolares", "us$"},
+    "USD": {"$", "usd", "us$", "dollar", "dollars", "dolar", "dolares"},
 }
-FILLER = {"con", "en", "por", "de", "pague", "gaste", "compre", "el", "la", "un", "una"}
-NEEDS_LLM = {  # palabras que cambian el sentido: mejor que lo interprete el LLM
-    "y", "recibi", "devolvieron", "devolvio", "pagaron", "pago", "transferi", "pase", "pasé", "desde", "a",
-    "debo", "debe", "presté", "preste",
+DAYS_AGO = {"today": 0, "hoy": 0, "yesterday": 1, "ayer": 1, "anteayer": 2}
+FILLER = {
+    "with", "in", "on", "at", "for", "of", "by", "the", "an", "paid", "spent", "bought", "using",
+    "con", "en", "por", "de", "pague", "gaste", "compre", "el", "la", "un", "una",
 }  # fmt: skip
+NEEDS_LLM = {  # words that change the meaning: better let the LLM interpret them
+    "and", "got", "received", "refund", "refunded", "returned", "back", "transfer", "transferred", "moved", "sent",
+    "from", "to", "me", "owe", "owes", "lent", "borrowed", "before", "ago", "last",
+    "y", "recibi", "devolvieron", "devolvio", "pagaron", "pago", "transferi", "pase", "desde", "a", "debo", "debe",
+    "preste",
+}  # fmt: skip
+# The same payment method in the other language: "Cash" is also "efectivo", "BCP Credit" is also "bcp crédito".
+SYNONYMS = {"cash": "efectivo", "credit": "credito"}
 AMOUNT = re.compile(r"^(?P<pre>s/\.?|us\$|\$|€)?(?P<num>[+-]?\d+(?:[.,]\d{1,2})?)(?P<post>€|\$)?$")
 DATE = re.compile(r"^(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?$")
 
 
 def normalize(text: str) -> str:
-    """Minúsculas y sin tildes: "Crédito" → "credito"."""
+    """Lowercase and without accents: "Crédito" → "credito"."""
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
 
 
 def method_aliases(names: list[str]) -> list[tuple[str, str]]:
-    """Formas de nombrar cada medio de pago, de la más larga a la más corta.
+    """Ways to name each payment method, from the longest to the shortest.
 
-    "BCP Crédito" → "bcp credito", "credito"; "BNP Paribas" → "bnp paribas", "bnp", "paribas".
-    Un alias que comparten dos medios ("bcp" en "BCP" y "BCP Crédito") solo vale para el
-    medio que se llama exactamente así.
+    "BCP Credit" → "bcp credit", "credit"; "BNP Paribas" → "bnp paribas", "bnp", "paribas".
+    An alias shared by two methods ("bcp" in "BCP" and "BCP Credit") only counts for the method that
+    is called exactly that.
     """
     candidates: dict[str, set[str]] = {}
     for name in names:
         full = normalize(name)
         for alias in {full, *full.split()}:
-            candidates.setdefault(alias, set()).add(name)
-    if any(normalize(n) == "efectivo" for n in names):
-        candidates.setdefault("cash", set()).add(next(n for n in names if normalize(n) == "efectivo"))
+            translated = " ".join(SYNONYMS.get(word, word) for word in alias.split())
+            for form in {alias, translated}:
+                candidates.setdefault(form, set()).add(name)
     aliases = []
     for alias, owners in candidates.items():
         exact = [n for n in owners if normalize(n) == alias]
@@ -87,7 +94,7 @@ def method_aliases(names: list[str]) -> list[tuple[str, str]]:
 
 
 def find_method(text: str, names: list[str]) -> str | None:
-    """El medio de pago que nombra el texto ("con la bcp crédito" → "BCP Crédito"), o None."""
+    """The payment method named in the text ("with bcp credit" → "BCP Credit"), or None."""
     norm = f" {re.sub(r'[^a-z0-9 ]', ' ', normalize(text))} "
     for alias, name in method_aliases(names):
         if f" {alias} " in norm:
@@ -96,12 +103,12 @@ def find_method(text: str, names: list[str]) -> str | None:
 
 
 def quick_parse(text: str, methods: dict[str, str], today: dt.date, default_currency: str = "EUR") -> Draft | None:
-    """Intenta entender un mensaje simple. `methods` = {nombre: moneda por defecto}."""
+    """Tries to understand a simple message. `methods` = {name: default currency}."""
     norm = f" {normalize(text).strip()} "
 
     method = find_method(text, list(methods))
-    # Se quita el alias del texto para que no termine en la descripción. Si solo aparece
-    # pegado a un signo ("n26."), el camino rápido no se arriesga y el medio queda vacío.
+    # The alias is removed from the text so it doesn't end up in the description. If it only appears
+    # attached to a sign ("n26."), the fast path takes no risks and the method is left empty.
     alias = next((a for a, n in method_aliases(list(methods)) if n == method and f" {a} " in norm), None)
     if alias:
         norm = norm.replace(f" {alias} ", " ", 1)
@@ -121,12 +128,8 @@ def quick_parse(text: str, methods: dict[str, str], today: dt.date, default_curr
                 currency = next(c for c, ws in CURRENCY_WORDS.items() if symbol in ws)
         elif any(tok in ws for ws in CURRENCY_WORDS.values()):
             currency = next(c for c, ws in CURRENCY_WORDS.items() if tok in ws)
-        elif tok == "hoy":
-            date = today
-        elif tok == "ayer":
-            date = today - dt.timedelta(days=1)
-        elif tok == "anteayer":
-            date = today - dt.timedelta(days=2)
+        elif tok in DAYS_AGO:
+            date = today - dt.timedelta(days=DAYS_AGO[tok])
         elif d := DATE.match(tok):
             day, month, year = int(d[1]), int(d[2]), d[3]
             year = (int(year) + 2000 if len(year) == 2 else int(year)) if year else today.year

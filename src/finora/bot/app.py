@@ -1,10 +1,10 @@
-"""Arma el bot de Telegram en sus dos modos.
+"""Builds the Telegram bot in its two modes.
 
-- **Polling** (`make bot`, en mi PC): el bot pregunta a Telegram "¿hay mensajes nuevos?" en un
-  bucle. No necesita URL pública.
-- **Webhook** (producción, en Render): Telegram llama a `POST /telegram` cuando llega un mensaje.
-  Render apaga el servidor tras 15 min sin peticiones y la siguiente lo despierta: por eso los
-  borradores viven en Postgres (`bot/pending.py`) y no en memoria.
+- **Polling** (`make bot`, on my PC): the bot asks Telegram "any new messages?" in a loop. It needs
+  no public URL.
+- **Webhook** (production, on Render): Telegram calls `POST /telegram` when a message arrives.
+  Render stops the server after 15 min without requests and the next one wakes it up: that is why
+  drafts live in Postgres (`bot/pending.py`) and not in memory.
 """
 
 import hashlib
@@ -28,21 +28,21 @@ from finora.db.session import async_session_factory
 
 log = logging.getLogger(__name__)
 WEBHOOK_PATH = "/telegram"
-ALLOWED_UPDATES = ["message", "callback_query"]  # lo único que usa el bot: Telegram no manda lo demás
+ALLOWED_UPDATES = ["message", "callback_query"]  # all the bot uses: Telegram doesn't send the rest
 
 COMMANDS = [
-    BotCommand(command="resumen", description="Gastos del mes por categoría"),
-    BotCommand(command="deshacer", description="Borra lo último que registraste"),
-    BotCommand(command="medios", description="Tus medios de pago"),
-    BotCommand(command="conectar", description="Conecta tu Google Sheet"),
-    BotCommand(command="sincronizar", description="Reescribe tu Google Sheet ahora"),
-    BotCommand(command="help", description="Cómo usar Finora"),
+    BotCommand(command="summary", description="This month's spending by category"),
+    BotCommand(command="undo", description="Delete the last thing you saved"),
+    BotCommand(command="methods", description="Your payment methods"),
+    BotCommand(command="connect", description="Connect your Google Sheet"),
+    BotCommand(command="sync", description="Rewrite your Google Sheet now"),
+    BotCommand(command="help", description="How to use Finora"),
 ]
 
 
 def make_bot(settings: Settings) -> Bot:
     if not settings.telegram_bot_token:
-        raise SystemExit("Falta TELEGRAM_BOT_TOKEN")
+        raise SystemExit("TELEGRAM_BOT_TOKEN is missing")
     return Bot(settings.telegram_bot_token.get_secret_value(), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
 
 
@@ -62,8 +62,8 @@ def _session() -> AsyncSession:
 
 
 async def first_time(update_id: int) -> bool:
-    """¿Es la primera vez que veo este mensaje? Mientras el servidor despierta (~1 min), Telegram
-    puede reenviar el mismo mensaje; sin esto, un gasto se guardaría dos veces."""
+    """Is this the first time I see this message? While the server wakes up (~1 min), Telegram may
+    send the same message again; without this, an expense would be saved twice."""
     async with _session() as s, s.begin():
         await s.execute(delete(ProcessedUpdate).where(ProcessedUpdate.created_at < text("now() - interval '2 days'")))
         inserted = await s.scalar(
@@ -76,53 +76,53 @@ async def first_time(update_id: int) -> bool:
 
 
 class OncePerUpdate(BaseMiddleware):
-    """Atiende cada mensaje de Telegram una sola vez."""
+    """Handles each Telegram message only once."""
 
     async def __call__(self, handler, event: Update, data: dict):
         if not await first_time(event.update_id):
-            log.info("Update %d repetido: ya lo atendí", event.update_id)
+            log.info("Update %d is repeated: already handled", event.update_id)
             return None
         return await handler(event, data)
 
 
 def webhook_secret(settings: Settings) -> str:
-    """Lo que Telegram manda en cada llamada para probar que es él. Sale del token del bot: es
-    secreto, siempre el mismo, y así no hay otra clave que configurar."""
+    """What Telegram sends in each call to prove it is Telegram. It is derived from the bot token: it is
+    secret, always the same, and there is no extra key to configure."""
     token = settings.telegram_bot_token.get_secret_value()
     return hmac.new(token.encode(), b"finora-webhook", hashlib.sha256).hexdigest()
 
 
 async def health(_: web.Request) -> web.Response:
-    """Para comprobar que el servidor está vivo. No toca la base: así Neon puede dormir."""
+    """To check that the server is alive. It doesn't touch the database, so Neon can sleep."""
     return web.Response(text="ok")
 
 
 def make_web_app(bot: Bot, dp: Dispatcher, settings: Settings) -> web.Application:
-    # Mientras no existan los límites por usuario, el bot no puede quedar abierto a cualquiera.
+    # Until there are limits per user, the bot can't be left open to anyone.
     if not settings.allowed_ids:
-        raise SystemExit("Falta ALLOWED_USER_IDS: cualquiera podría usar el bot y gastar tu cuota de IA")
+        raise SystemExit("ALLOWED_USER_IDS is missing: anyone could use the bot and spend your AI quota")
 
     async def connect(_: web.Application) -> None:
-        """Le dice a Telegram dónde está el bot. En cada arranque: es rápido y siempre queda bien."""
+        """Tells Telegram where the bot is. On every start: it is fast and always ends up right."""
         if not settings.render_external_url:
-            return  # la imagen probada fuera de Render
+            return  # the image being tested outside Render
         try:
             await bot.set_webhook(
                 settings.render_external_url.rstrip("/") + WEBHOOK_PATH,
                 secret_token=webhook_secret(settings),
                 allowed_updates=ALLOWED_UPDATES,
-                max_connections=4,  # el servidor gratis es chico: pocos mensajes a la vez
+                max_connections=4,  # the free server is small: few messages at a time
             )
-            await bot.set_my_commands(COMMANDS)  # el menú "/" de Telegram
+            await bot.set_my_commands(COMMANDS)  # Telegram's "/" menu
         except Exception:
-            log.exception("No pude registrar el webhook: si ya estaba puesto, el bot funciona igual")
+            log.exception("Could not set the webhook: if it was already set, the bot still works")
 
     async def disconnect(_: web.Application) -> None:
         await bot.session.close()
 
     app = web.Application()
     app.router.add_get("/health", health)
-    # Rechaza (401) toda llamada sin el header X-Telegram-Bot-Api-Secret-Token correcto.
+    # Rejects (401) every call without the right X-Telegram-Bot-Api-Secret-Token header.
     SimpleRequestHandler(dp, bot, secret_token=webhook_secret(settings)).register(app, path=WEBHOOK_PATH)
     app.on_startup.append(connect)
     app.on_cleanup.append(disconnect)

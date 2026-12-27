@@ -1,19 +1,19 @@
-"""Lo que espera una respuesta mía: borradores sin categoría, fotos sin confirmar el medio, PDFs a
-medio revisar.
+"""Whatever waits for my answer: drafts without a category, photos with an unconfirmed payment method,
+half-reviewed PDFs.
 
-Viven en **Postgres** (tabla `pending`), no en memoria. En Render el servidor se apaga cuando
-nadie lo usa y la memoria se pierde: mando una foto, vuelvo en 20 minutos a tocar la
-categoría, y el borrador tiene que seguir ahí.
+They live in **Postgres** (table `pending`), not in memory. Render stops the server when nobody uses
+it and the memory is lost: I send a photo, come back 20 minutes later to tap the category, and the
+draft has to be there.
 
-- **Id corto:** cada cosa pendiente tiene un id de 8 caracteres que viaja en los botones de
-  Telegram (callback_data admite como máximo 64 bytes, así que no cabe el borrador entero).
-- **Escritura inmediata:** `add`, `save` y `pop` escriben en la base al momento. Si un handler
-  cambia el objeto (p. ej. elijo otro medio de pago), tiene que llamar a `save` después.
-- **Serialización:** el objeto va con `pickle` (un PDF a medio revisar es un objeto grande, con
-  filas de la base adentro). `pickle` puede ejecutar código al leer, así que cada objeto va
-  **firmado con HMAC**: solo se lee lo que escribió el propio bot. Si alguien metiera datos en
-  la tabla sin la clave, la firma no coincide y se trata como expirado.
-- **24 h:** lo que nadie tocó en un día se borra solo.
+- **Short id:** each pending item has an 8-character id that travels in the Telegram buttons
+  (callback_data allows 64 bytes at most, so the whole draft doesn't fit).
+- **Immediate writes:** `add`, `save` and `pop` write to the database right away. If a handler
+  changes the object (e.g. I choose another payment method), it has to call `save` afterwards.
+- **Serialization:** the object is stored with `pickle` (a half-reviewed PDF is a big object, with
+  database rows inside). `pickle` can run code when reading, so each object is **signed with HMAC**:
+  only what the bot itself wrote is read. If someone put data in the table without the key, the
+  signature wouldn't match and it would be treated as expired.
+- **24 h:** whatever nobody touched in a day is deleted.
 """
 
 import hashlib
@@ -38,7 +38,7 @@ TTL_HOURS = 24
 
 @dataclass
 class PhotoBatch:
-    """Los movimientos leídos de una foto, mientras confirmo su medio de pago (un toque por foto)."""
+    """The transactions read from a photo, while I confirm their payment method (one tap per photo)."""
 
     drafts: list[Draft]
 
@@ -55,7 +55,7 @@ def _session() -> AsyncSession:
 
 @lru_cache
 def _key() -> bytes:
-    """La clave de la firma sale del token del bot: es secreto y ya existe (no hay otra clave que cuidar)."""
+    """The signing key comes from the bot token: it is secret and already exists (no extra key to look after)."""
     token = get_settings().telegram_bot_token
     seed = token.get_secret_value().encode() if token else b"finora-dev"
     return hashlib.sha256(b"finora-pending:" + seed).digest()
@@ -63,23 +63,23 @@ def _key() -> bytes:
 
 def _dump(value: object) -> bytes:
     data = pickle.dumps(value)
-    return hmac.digest(_key(), data, "sha256") + data  # 32 bytes de firma + el objeto
+    return hmac.digest(_key(), data, "sha256") + data  # 32 bytes of signature + the object
 
 
 def _load(blob: bytes) -> object | None:
     signature, data = blob[:32], blob[32:]
     if not hmac.compare_digest(signature, hmac.digest(_key(), data, "sha256")):
-        log.warning("Pendiente con firma inválida: se ignora")
+        log.warning("Pending item with an invalid signature: ignored")
         return None
     return pickle.loads(data)
 
 
 class PendingStore[T]:
     def __init__(self, kind: str) -> None:
-        self.kind = kind  # draft / photo / resent / import: un id de un tipo no sirve en otro
+        self.kind = kind  # draft / photo / resent / import: an id of one kind is useless in another
 
     async def add(self, user_id: int, value: T) -> str:
-        pending_id = secrets.token_urlsafe(6)  # 8 caracteres, imposible de adivinar
+        pending_id = secrets.token_urlsafe(6)  # 8 characters, impossible to guess
         async with _session() as s, s.begin():
             await prune(s)
             s.add(PendingItem(id=pending_id, user_id=user_id, kind=self.kind, data=_dump(value)))
@@ -91,7 +91,7 @@ class PendingStore[T]:
                 select(PendingItem).where(
                     PendingItem.id == pending_id,
                     PendingItem.kind == self.kind,
-                    PendingItem.user_id == user_id,  # nadie toca borradores ajenos
+                    PendingItem.user_id == user_id,  # nobody touches other people's drafts
                     PendingItem.created_at > text(f"now() - interval '{TTL_HOURS} hours'"),
                 )
             )
@@ -100,7 +100,7 @@ class PendingStore[T]:
         return Pending(item.user_id, value)
 
     async def save(self, pending_id: str, value: T) -> None:
-        """Guarda los cambios de un objeto que ya estaba (sin renovar sus 24 h)."""
+        """Saves the changes to an object that was already there (without renewing its 24 h)."""
         async with _session() as s, s.begin():
             await s.execute(update(PendingItem).where(PendingItem.id == pending_id).values(data=_dump(value)))
 

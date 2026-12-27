@@ -1,13 +1,13 @@
-"""¿Este movimiento ya lo registré? (docs/plan.md §4)
+"""Did I already log this transaction? (docs/plan.md §4)
 
-Regla: **mismo monto (con signo) y moneda, fecha a ±3 días, y mismo medio de pago o uno de los dos
-vacío.** El ±3 es porque el banco registra un pago 1-3 días después de la boleta.
+Rule: **same amount (signed) and currency, date within ±3 days, and same payment method or one of the
+two empty.** The ±3 is there because the bank records a payment 1-3 days after the receipt.
 
-Nunca se fusiona ni se descarta solo: esto solo encuentra candidatos y el bot PREGUNTA.
+Nothing is ever merged or discarded automatically: this only finds candidates and the bot ASKS.
 
-Emparejamiento uno a uno: un movimiento guardado solo puede ser "el duplicado" de un movimiento
-nuevo. Así, si el PDF trae dos cargos idénticos de 2,00 € el mismo día y yo tengo uno solo
-registrado, el segundo sale como nuevo (y no los dos como duplicados del mismo).
+One-to-one matching: a saved transaction can be "the duplicate" of only one new transaction. So if
+the PDF has two identical charges of 2.00 € on the same day and I logged only one, the second comes
+out as new (instead of both being duplicates of the same one).
 """
 
 import datetime as dt
@@ -22,12 +22,12 @@ MAX_DAYS = 3
 @dataclass
 class Candidate:
     date: dt.date
-    amount: Decimal  # con signo
+    amount: Decimal  # signed
     currency: str
     method_id: int | None
 
 
-class Existing(Protocol):  # una fila de `transactions` (o cualquier cosa con estos campos)
+class Existing(Protocol):  # a row of `transactions` (or anything with these fields)
     id: object
     date: dt.date
     amount: Decimal
@@ -45,10 +45,10 @@ def _same(c: Candidate, t: Existing, max_days: int) -> bool:
 
 
 def match(candidates: list[Candidate], existing: list[Existing]) -> list[Existing | None]:
-    """Para cada candidato, el movimiento guardado que parece ser el mismo (o None).
+    """For each candidate, the saved transaction that looks like the same one (or None).
 
-    Primero empareja los de la misma fecha y después los de ±1-3 días, para que una coincidencia
-    exacta no se pierda porque otra aproximada "le ganó" el movimiento.
+    Same-day ones are matched first and those within ±1-3 days later, so that an exact match isn't
+    lost because an approximate one "took" the transaction.
     """
     result: list[Existing | None] = [None] * len(candidates)
     used: set = set()
@@ -64,16 +64,16 @@ def match(candidates: list[Candidate], existing: list[Existing]) -> list[Existin
     return result
 
 
-# ── Grupos: varios cargos del banco = un solo registro mío ──────────────────────────────
+# ── Groups: several bank charges = a single entry of mine ───────────────────────────────
 #
-# Cuando anotaba a mano, a veces sumaba varios cargos y los anotaba como uno (lavandería
-# −2 −2 −1 → "Lavadora −5"). Así que, después del emparejamiento uno a uno, busco
-# combinaciones de los cargos que sobran que sumen EXACTAMENTE un registro que sobra.
-# Una suma puede coincidir por casualidad: por eso el bot muestra los grupos y pregunta.
+# When I logged by hand, I sometimes added up several charges and logged them as one (laundry
+# −2 −2 −1 → "Washing −5"). So, after the one-to-one matching, I look for combinations of the
+# leftover charges that add up to EXACTLY a leftover entry.
+# A sum can match by chance: that is why the bot shows the groups and asks.
 
-GROUP_DAYS = 10  # los cargos de un grupo caen a lo más 10 días antes o después del registro
+GROUP_DAYS = 10  # the charges of a group are at most 10 days before or after the entry
 GROUP_MAX_SIZE = 6
-GROUP_MAX_POOL = 18  # límite de cargos a combinar por registro (C(18, 6) ≈ 18 mil sumas: instantáneo)
+GROUP_MAX_POOL = 18  # limit of charges to combine per entry (C(18, 6) ≈ 18 thousand sums: instant)
 
 
 def _compatible(c: Candidate, t: Existing) -> bool:
@@ -86,7 +86,7 @@ def _compatible(c: Candidate, t: Existing) -> bool:
 
 
 def _best_combo(t: Existing, candidates: list[Candidate], taken: set[int]) -> tuple[int, list[int]] | None:
-    """El grupo más chico que suma `t` y, entre los de ese tamaño, el más cercano en fecha: (distancia, índices)."""
+    """The smallest group that adds up to `t` and, among those, the closest in date: (distance, indexes)."""
     distance = {
         i: abs((c.date - t.date).days) for i, c in enumerate(candidates) if i not in taken and _compatible(c, t)
     }
@@ -100,10 +100,10 @@ def _best_combo(t: Existing, candidates: list[Candidate], taken: set[int]) -> tu
 
 
 def find_groups(candidates: list[Candidate], existing: list[Existing]) -> list[tuple[Existing, list[int]]]:
-    """(registro, índices de los candidatos que lo suman). Cada candidato entra en un solo grupo.
+    """(entry, indexes of the candidates that add up to it). Each candidate goes into one group only.
 
-    Se elige primero, entre TODOS los registros, el grupo más cercano en fecha; después el siguiente.
-    Así un registro del 31/12 no se queda con los cargos del 01/01 que eran del registro del 01/01.
+    The group closest in date, among ALL the entries, is chosen first; then the next one. That way an
+    entry from 31/12 doesn't take the charges from 01/01 that belonged to the entry from 01/01.
     """
     groups: list[tuple[Existing, list[int]]] = []
     taken: set[int] = set()

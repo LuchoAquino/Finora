@@ -1,44 +1,44 @@
-# Atajos del proyecto. `make help` lista los comandos.
+# Project shortcuts. `make help` lists the commands.
 .PHONY: help install up down migrate bot webhook-off prod-setup prod-migrate import-notion check eval-photos test lint
 
-help:  ## Lista los comandos
+help:  ## List the commands
 	@grep -E "^[a-z-]+:.*##" $(MAKEFILE_LIST) | awk -F ":.*## " '{printf "  make %-14s %s\n", $$1, $$2}'
 
-install:  ## Instala las dependencias (uv)
+install:  ## Install the dependencies (uv)
 	uv sync
 
-up:  ## Arranca Postgres local (Docker)
+up:  ## Start the local Postgres (Docker)
 	docker compose up -d --wait
 
-down:  ## Para Postgres local (los datos se conservan)
+down:  ## Stop the local Postgres (the data is kept)
 	docker compose down
 
-migrate:  ## Aplica las migraciones pendientes del esquema (Alembic)
+migrate:  ## Apply the pending schema migrations (Alembic)
 	uv run alembic upgrade head
 
-bot:  ## Arranca el bot en tu PC (polling). Ctrl+C para parar
+bot:  ## Start the bot on your PC (polling). Ctrl+C to stop
 	uv run python -m finora.bot
 
-webhook-off:  ## Desconecta producción para usar el bot en tu PC (para volver, reinicia el servicio en Render)
+webhook-off:  ## Disconnect production to use the bot on your PC (to go back, restart the service on Render)
 	uv run python -m finora.bot --webhook-off
 
-prod-setup:  ## Prepara producción una vez: secrets/prod.env, tablas en Neon y copia de tus datos
+prod-setup:  ## Set up production once: secrets/prod.env, tables in Neon and a copy of your data
 	uv run python scripts/prod_setup.py
 
-prod-migrate:  ## Aplica en Neon las migraciones pendientes (antes de subir un cambio que las traiga)
+prod-migrate:  ## Apply the pending migrations to Neon (before pushing a change that needs them)
 	FINORA_ENV_FILE=secrets/prod.env uv run alembic upgrade head
 
-import-notion:  ## Importa data/private/notion_expenses.csv (USER_ID=<id> si hay varios ALLOWED_USER_IDS)
+import-notion:  ## Import data/private/notion_expenses.csv (USER_ID=<id> if there are several ALLOWED_USER_IDS)
 	uv run python -m finora.importers.notion $(if $(USER_ID),--user $(USER_ID))
 
-check:  ## Verifica los servicios externos configurados en .env
+check:  ## Check the external services configured in .env
 	uv run python scripts/check_services.py
 
-eval-photos:  ## Mide la lectura de fotos contra data/private/samples/expected.json (gasta cuota de Groq)
+eval-photos:  ## Measure photo reading against data/private/samples/expected.json (uses Groq quota)
 	uv run python scripts/eval_photos.py
 
 test:  ## Tests
 	uv run pytest -q
 
-lint:  ## Revisa estilo y errores comunes (ruff)
+lint:  ## Check style and common mistakes (ruff)
 	uv run ruff check . && uv run ruff format --check .

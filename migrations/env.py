@@ -1,8 +1,8 @@
-"""Alembic: aplica las migraciones (cambios versionados del esquema) a la base de datos.
+"""Alembic: applies the migrations (versioned changes to the schema) to the database.
 
-La URL sale de finora.config (es decir, de .env), no de alembic.ini, para tener un solo
-lugar con secretos. `target_metadata` permite que `alembic revision --autogenerate`
-compare los modelos de finora.db.models con la base y escriba la migración.
+The URL comes from finora.config (that is, from .env), not from alembic.ini, to keep secrets in a
+single place. `target_metadata` lets `alembic revision --autogenerate` compare the models in
+finora.db.models with the database and write the migration.
 """
 
 from logging.config import fileConfig
@@ -14,7 +14,7 @@ from finora.config import get_settings
 from finora.db.models import Base
 
 config = context.config
-# "%" se duplica: el archivo de configuración de Alembic lo trata como carácter especial.
+# "%" is doubled: Alembic's config file treats it as a special character.
 config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

@@ -1,4 +1,4 @@
-"""pending y processed_updates
+"""pending and processed_updates
 
 Revision ID: 7e24ad4190e2
 Revises: 658e86ed082a
