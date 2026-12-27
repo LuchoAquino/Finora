@@ -25,7 +25,7 @@ def test_photo_summary_shows_method_reason_and_odd_rows():
     assert "BlaBlaCar Bus · −US$8.85" in text
     assert "Taxi · −US$5.00 · <i>Cash</i>" in text  # the one with a different method is marked
     assert "<b>BCP Credit</b> <i>(guessed by the AI)</i>" in text
-    assert text.endswith("Is the payment method right?")
+    assert text.endswith("Are the payment method and the currency right?")
     assert photo_summary(drafts, PHOTO_CONFIRMED).endswith(PHOTO_CONFIRMED)
 
 

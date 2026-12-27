@@ -430,7 +430,10 @@ async def extract_image(
     elif extraction.image_type == "other":
         movements = []
     for m in movements:
-        m.currency = currency_from_symbol(m.currency_symbol) or m.currency
+        # In a screenshot without a symbol, the payment method's currency is safer than the model's guess
+        # (it copied "$" and guessed EUR). Receipts show no method most times, so there the guess stays.
+        guess = m.currency if extraction.image_type == "receipt" else None
+        m.currency = currency_from_symbol(m.currency_symbol) or guess
     drafts = []
     for m in movements:
         method, hint = resolve_image_method(m, methods, cards, caption)

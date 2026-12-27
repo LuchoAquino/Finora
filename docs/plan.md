@@ -56,7 +56,7 @@ One row per transaction, with a **signed** amount (negative = spending). The col
 
 Two working tables hold no financial data: `pending` (drafts waiting for a tap, 24 h) and `processed_updates` (messages already handled).
 
-**Possible duplicate** = same amount and currency, date within ±3 days, and same payment method or one of the two empty.
+**Possible duplicate** = same amount and currency, date within ±3 days, and same payment method or one of the two empty. In messages and photos, also the same amount, day and payment method in **another currency**: the AI may have misread it.
 
 ## 5. Phases
 

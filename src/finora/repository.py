@@ -128,7 +128,8 @@ async def find_duplicate(
     """The saved transaction that looks like this same one (rule in duplicates.py), or None."""
     margin = dt.timedelta(days=duplicates.MAX_DAYS)
     existing = await transactions_between(session, user_id, date - margin, date + margin)
-    return duplicates.match([duplicates.Candidate(date, amount, currency, method_id)], existing)[0]
+    candidate = duplicates.Candidate(date, amount, currency, method_id)
+    return duplicates.match([candidate], existing)[0] or duplicates.match_other_currency(candidate, existing)
 
 
 async def delete_last(session: AsyncSession, user_id: int) -> list[Transaction]:

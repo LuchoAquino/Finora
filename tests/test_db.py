@@ -206,6 +206,9 @@ async def press(message: FakeMessage, label: str) -> None:
         "sw": handlers.on_import_duplicate_one,
         "ss": handlers.on_import_starred,
         "c": handlers.on_category,
+        "fc": handlers.on_photo_pick_currency,
+        "fu": handlers.on_photo_currency,
+        "fo": handlers.on_photo_ok,
     }[data.split("|")[0]]
     await handler(SimpleNamespace(data=data, from_user=SimpleNamespace(id=USER), message=message, answer=AsyncMock()))
 
@@ -301,6 +304,76 @@ async def _cats_and_suggester(factory):
     async with factory() as s:
         cats = await repository.categories(s, USER)
         return cats, CategorySuggester(await repository.category_history(s, USER))
+
+
+def test_photo_currency_can_be_corrected_and_repeated_rows_are_noticed(monkeypatch):
+    """Two screenshots share a row and the AI reads the first one in soles: I fix it with one tap. If I
+    don't, the second one still warns, although the currency is different."""
+    from finora.bot import handlers, pending, ui
+
+    syncs: list[int] = []
+    monkeypatch.setattr(handlers.sheets_sync, "schedule", syncs.append)
+    day = dt.date(2026, 12, 23)
+
+    def screenshot(currency):
+        return [
+            Draft(
+                name,
+                Decimal(amount),
+                currency,
+                day,
+                payment_method="BCP Credit",
+                source="photo",
+                currency_explicit=True,
+            )
+            for name, amount in (("Cafe Sol", "12.00"), ("Bus", "8.50"))
+        ]
+
+    async def scenario(factory):
+        monkeypatch.setattr(handlers, "session", lambda: factory())
+        monkeypatch.setattr(pending, "_session", lambda: factory())
+        async with factory() as s, s.begin():
+            await repository.ensure_user(s, USER)
+            await repository.save_payment_method(s, USER, "BCP Credit", "USD")
+            await repository.save_payment_method(s, USER, "N26", "EUR")
+
+        async def show(drafts):
+            chat: list[FakeMessage] = []
+            batch_id = await handlers.photos.add(USER, handlers.PhotoBatch(drafts))
+            message = FakeMessage(chat, 0, {}, ui.photo_summary(drafts))
+            message.reply_markup = ui.photo_confirm_keyboard(batch_id, drafts)
+            return message, chat
+
+        # Read in soles; corrected to dollars for the whole photo.
+        message, chat = await show(screenshot("PEN"))
+        assert "−S/12.00" in message.text
+        await press(message, "💱 Currency")
+        await press(message, "US$ USD")
+        assert "−US$12.00" in message.text and "−US$8.50" in message.text and "S/" not in message.text
+        await press(message, "✅ Yes")
+        await press(chat[0], "Groceries")
+        assert "−US$12.00" in chat[0].text and "✅ Saved" in chat[0].text
+
+        # The second screenshot, left in soles: the shared row is noticed anyway; the other one is new.
+        message, chat = await show(screenshot("PEN"))
+        await press(message, "✅ Yes")
+        await press(chat[0], "⭐ Groceries")  # my history suggests it now
+        assert "already logged, in another currency" in chat[0].text and "−US$12.00" in chat[0].text
+        await press(chat[1], "Groceries")
+        assert "✅ Saved" in chat[1].text and len(syncs) == 2
+
+        # Another day or another payment method is another payment.
+        async with factory() as s:
+            ids = {m.name: m.id for m in await repository.payment_methods(s, USER)}
+            for date, method, found in (
+                (day, "BCP Credit", True),
+                (day + dt.timedelta(days=1), "BCP Credit", False),
+                (day, "N26", False),
+            ):
+                dup = await repository.find_duplicate(s, USER, date, Decimal("-12.00"), "EUR", ids[method])
+                assert (dup is not None) == found
+
+    run(scenario)
 
 
 def test_sheet_rows():

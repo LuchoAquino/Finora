@@ -38,10 +38,12 @@ from finora import repository, sheets, sheets_sync
 from finora.billing import statement_date
 from finora.bot.pending import PendingStore, PhotoBatch
 from finora.bot.ui import (
+    CURRENCY_SYMBOL,
     HELP,
     PHOTO_CONFIRMED,
     card,
     category_keyboard,
+    currency_keyboard,
     duplicate_card,
     duplicate_card_keyboard,
     duplicate_warning,
@@ -617,6 +619,31 @@ async def on_photo_method(callback: CallbackQuery) -> None:
         if method and not d.currency_explicit:
             d.currency = method.default_currency
     await _release_batch(callback, batch_id, batch)
+
+
+@router.callback_query(F.data.startswith("fc|"))
+async def on_photo_pick_currency(callback: CallbackQuery) -> None:
+    _, batch_id = callback.data.split("|")
+    if await _get_batch(callback, batch_id) is None:
+        return
+    await callback.message.edit_reply_markup(reply_markup=currency_keyboard(batch_id))
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("fu|"))
+async def on_photo_currency(callback: CallbackQuery) -> None:
+    """I corrected the photo's currency: it applies to all its transactions, and the summary is shown again."""
+    _, batch_id, currency = callback.data.split("|")
+    batch = await _get_batch(callback, batch_id)
+    if batch is None or currency not in CURRENCY_SYMBOL:
+        return
+    for d in batch.drafts:
+        d.currency, d.currency_explicit = currency, True
+    await photos.save(batch_id, batch)
+    await callback.message.edit_text(
+        photo_summary(batch.drafts), reply_markup=photo_confirm_keyboard(batch_id, batch.drafts)
+    )
+    await callback.answer()
 
 
 @router.callback_query(F.data.startswith("fb|"))

@@ -14,10 +14,13 @@ KIND_ICON = {"expense": "🧾", "income": "💰", "transfer": "🔁"}
 SOURCE_ICON = {"audio": " 🎙", "photo": " 📷", "pdf": " 📄"}
 
 
+CURRENCY_SYMBOL = {"EUR": "€", "PEN": "S/", "USD": "US$"}
+
+
 def money(amount: Decimal, currency: str) -> str:
     """−€1,534.80 · −S/18.00 · −US$5.00."""
     sign = "−" if amount < 0 else ""
-    symbol = {"EUR": "€", "PEN": "S/", "USD": "US$"}.get(currency, f"{currency} ")
+    symbol = CURRENCY_SYMBOL.get(currency, f"{currency} ")
     return f"{sign}{symbol}{abs(amount):,.2f}"
 
 
@@ -70,8 +73,8 @@ def main_method(drafts: list[Draft]) -> tuple[str | None, str | None]:
     return method, hint
 
 
-PHOTO_ASK = "Is the payment method right?"
-PHOTO_CONFIRMED = "✅ Payment method confirmed. Now pick a category for each one 👇"
+PHOTO_ASK = "Are the payment method and the currency right?"
+PHOTO_CONFIRMED = "✅ Confirmed. Now pick a category for each one 👇"
 
 
 def photo_summary(drafts: list[Draft], tail: str = PHOTO_ASK) -> str:
@@ -98,9 +101,25 @@ def photo_confirm_keyboard(batch_id: str, drafts: list[Draft]) -> InlineKeyboard
         inline_keyboard=[
             [
                 InlineKeyboardButton(text=ok, callback_data=f"fo|{batch_id}"),
-                InlineKeyboardButton(text="💳 Change", callback_data=f"fp|{batch_id}"),
+            ],
+            [
+                InlineKeyboardButton(text="💳 Method", callback_data=f"fp|{batch_id}"),
+                InlineKeyboardButton(text="💱 Currency", callback_data=f"fc|{batch_id}"),
             ],
             [InlineKeyboardButton(text="❌ Discard the photo", callback_data=f"fx|{batch_id}")],
+        ]
+    )
+
+
+def currency_keyboard(batch_id: str) -> InlineKeyboardMarkup:
+    """The currency for every transaction of a photo, in case the AI misread it."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text=f"{symbol} {code}", callback_data=f"fu|{batch_id}|{code}")
+                for code, symbol in CURRENCY_SYMBOL.items()
+            ],
+            [InlineKeyboardButton(text="↩️ Back", callback_data=f"fb|{batch_id}")],
         ]
     )
 
@@ -367,8 +386,10 @@ def starred_keyboard(import_id: str, page: int, total: int, count: int) -> Inlin
 
 def duplicate_warning(draft: Draft, existing: Transaction, method: str | None) -> str:
     """Text + draft: the duplicate question when saving a text, a voice note or a photo."""
+    other = existing.currency != draft.currency
+    title = "This payment looks already logged, in another currency:" if other else "This payment looks already logged:"
     return (
-        f"{card(draft)}\n\n🔁 <b>This payment looks already logged:</b>\n"
+        f"{card(draft)}\n\n🔁 <b>{title}</b>\n"
         f"• {escape(existing.description)} · {money(existing.amount, existing.currency)}"
         f" · {escape(method or 'no method')} · {existing.date:%d %b %Y}\n\nSave it anyway?"
     )

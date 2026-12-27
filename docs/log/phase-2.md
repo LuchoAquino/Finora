@@ -11,8 +11,8 @@
                                screenshot → 1 transaction per row
                                other      → nothing
               ▼
-   "I read 7 transactions · 💳 BCP Credit (the image says ****1234). Is the payment method right?"
-   [✅ Yes] [💳 Change] [❌ Discard]        ← one tap per photo, not one per row
+   "I read 7 transactions · 💳 BCP Credit (the image says ****1234). Are the payment method and the currency right?"
+   [✅ Yes] [💳 Method] [💱 Currency] [❌ Discard]        ← one tap per photo, not one per row
               ▼
    the usual cards with their ⭐
 ```
@@ -36,6 +36,8 @@ Copying is stable for a vision model. Interpreting is where it goes wrong.
 4. What the AI guessed.
 
 The first three are facts and the code resolves them. The bot always says **why** it chose a method.
+
+**The currency** is read row by row, from the printed symbol, so one screenshot can mix soles and dollars. The model still copies it wrong now and then (once it read a whole dollar screenshot as soles, and couldn't be made to repeat it), so there are three safety nets: without a symbol, the payment method's currency is used and not the model's guess; **💱 Currency** corrects the whole photo with one tap; and a row already saved in another currency is reported as a possible duplicate.
 
 ## 4. Limits that showed up
 

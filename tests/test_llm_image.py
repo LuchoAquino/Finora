@@ -97,6 +97,19 @@ def test_bank_screenshot_keeps_every_row(monkeypatch):
     assert drafts[0].raw_text == "UBER *TRIP"
 
 
+def test_screenshot_currency_comes_from_the_symbol_not_from_the_guess(monkeypatch):
+    rows = [
+        movement(description="Bus", amount=8, currency="PEN", currency_symbol="$"),  # copied "$", guessed soles
+        movement(description="Uber", amount=9, currency="EUR", currency_symbol="S/"),  # one screenshot can mix them
+        movement(description="Taxi", amount=7, currency="PEN", payment_method="N26"),  # no symbol: N26 is in euros
+    ]
+    drafts = run_image(monkeypatch, ImageExtraction(image_type="bank_screenshot", movements=rows))
+    assert [(d.currency, d.currency_explicit) for d in drafts] == [("USD", True), ("PEN", True), ("EUR", False)]
+    # A receipt without a symbol and without a known method keeps the model's guess.
+    [draft] = run_image(monkeypatch, ImageExtraction(image_type="receipt", movements=[movement(currency="PEN")]))
+    assert draft.currency == "PEN"
+
+
 def test_other_images_give_nothing(monkeypatch):
     assert run_image(monkeypatch, ImageExtraction(image_type="other", movements=[movement()])) == []
 

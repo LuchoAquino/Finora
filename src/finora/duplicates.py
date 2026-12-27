@@ -64,6 +64,20 @@ def match(candidates: list[Candidate], existing: list[Existing]) -> list[Existin
     return result
 
 
+def match_other_currency(c: Candidate, existing: list[Existing]) -> Existing | None:
+    """The same payment with a misread currency (12 "soles" and 12 dollars), or None.
+
+    Two screenshots can show the same row and the AI may read "$" as soles in one of them. The rule is
+    stricter than the usual one: exact amount, same day and the same payment method, known in both.
+    It isn't used for PDFs: there the bank states the currency, so two currencies are two payments.
+    """
+    for t in existing:
+        same_method = c.method_id is not None and t.payment_method_id == c.method_id
+        if t.amount == c.amount and t.date == c.date and same_method and t.currency != c.currency:
+            return t
+    return None
+
+
 # ── Groups: several bank charges = a single entry of mine ───────────────────────────────
 #
 # When I logged by hand, I sometimes added up several charges and logged them as one (laundry
