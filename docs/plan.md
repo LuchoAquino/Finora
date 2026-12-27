@@ -66,7 +66,7 @@ Hay dos tablas de trabajo que no son finanzas: `pending` (borradores que esperan
 | 2 | [Audio y fotos](bitacora/fase-2.md) | ✅ |
 | 3 + 4 | [Estados de cuenta y duplicados](bitacora/fase-3.md) | ✅ |
 | 5 | [Google Sheets](bitacora/fase-5.md) | ✅ |
-| 6 | [Producción](bitacora/fase-6.md): Docker, CI, Render + Neon | 🔧 falta desplegar |
+| 6 | [Producción](bitacora/fase-6.md): Docker, CI, Render + Neon | ✅ |
 | 6b | **Abrirlo a otros:** límites diarios por persona, `/demo` con datos ficticios, `/borrar` y `/privacidad` | ⏳ |
 | 7 | **Evaluación:** aciertos de categoría y de lectura con más muestras, y métricas en el README | ⏳ |
 
