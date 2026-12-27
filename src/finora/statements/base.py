@@ -21,6 +21,7 @@ class StatementLine:
     raw: str  # el texto completo tal cual lo imprime el banco
     amount: Decimal  # con signo: negativo = sale dinero
     card_last4: str | None = None
+    currency: str | None = None  # solo si el PDF mezcla monedas; si no, la del `Statement`
 
 
 @dataclass
@@ -32,6 +33,7 @@ class Period:
     opening: Decimal
     closing: Decimal
     total: Decimal  # suma de los movimientos que leí en este periodo
+    currency: str | None = None  # como en StatementLine: cada moneda se verifica por separado
 
     @property
     def ok(self) -> bool:
@@ -41,7 +43,7 @@ class Period:
 
 @dataclass
 class Statement:
-    bank: str  # el nombre del medio de pago que le corresponde: "BCP", "N26", "BNP Paribas", "Revolut"
+    bank: str  # el nombre del medio de pago que le corresponde: "BCP", "BCP Crédito", "N26"…
     currency: str
     lines: list[StatementLine] = field(default_factory=list)
     periods: list[Period] = field(default_factory=list)
@@ -49,6 +51,10 @@ class Statement:
     @property
     def ok(self) -> bool:
         return bool(self.periods) and all(p.ok for p in self.periods)
+
+    @property
+    def currencies(self) -> set[str]:
+        return {ln.currency or self.currency for ln in self.lines}
 
     @property
     def start(self) -> dt.date:

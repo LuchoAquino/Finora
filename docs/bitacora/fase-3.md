@@ -9,11 +9,14 @@ El PDF de un banco tiene texto digital y un formato fijo: leerlo con reglas es e
 | Banco | Cómo se lee | Cómo se sabe el signo |
 |---|---|---|
 | **BCP** | Por la posición de cada palabra | La columna: cargos o abonos |
+| **BCP Crédito** | Por la posición de cada palabra | Un `-` al final del monto = pago |
 | **N26** | Por líneas | Viene impreso |
 | **BNP Paribas** | Por la posición de cada palabra | La columna: débito o crédito |
 | **Revolut** | Por líneas | El saldo corrido: si baja, salió dinero |
 
 **Autoverificación:** saldo inicial + movimientos leídos = saldo final impreso, periodo por periodo. Si no cuadra (el banco cambió el formato, o el lector se saltó algo), el bot lo dice y **no guarda nada**. Con mis PDFs reales cuadran todos los periodos de los 4 bancos.
+
+**La tarjeta de crédito del BCP tiene su propio lector** (`bcp_card.py`): el PDF no se parece al de ahorros. Mezcla soles y dólares, así que cada moneda se verifica por separado. Además cuenta deuda, no saldo: un consumo suma y un pago resta, y el lector invierte los signos. Una compra en euros sale en dólares, como la cobra el banco.
 
 ## 2. Primero verificar, importar es opcional
 

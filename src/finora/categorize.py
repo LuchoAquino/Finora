@@ -23,6 +23,8 @@ FUZZY_MIN_SCORE = 88  # 0-100; por debajo de esto, "parecido" ya no es fiable
 BANK_RULES = (
     (r"\bITF\b|MANT\. CUENTA|COMMISSIONS|COTISATION|FRAIS|\bFee for\b", "Bank fees"),
     (r"PAG\.T\.PROP\.VISA|DEUDA VISA|PAGO BANCA MOVIL|PAGO DEUDA PENDIENTE", "Credit card payments"),
+    # Tarjeta BCP: intereses, comisiones y seguros, que vienen como texto suelto al final del detalle.
+    (r"^(?:INTERESES|COMISION (?:POR|ANUAL)|ENVIO FISICO|GASTO MENSUAL)\b", "Bank fees"),
     # Transferencias entre mis cuentas: la referencia que ponen N26/Revolut, o "cuentas propias" del BCP.
     (r"Sent from (?:N26|Revolut|BNP)|Enviada desde|Envoy[ée] depuis|TRAN\.CTAS\.PROP", "Abono -> Tarjeta"),
 )

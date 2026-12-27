@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from finora.bot.ui import duplicates_text, group_card, paginate, report_text, starred_text
 from finora.categorize import CategorySuggester
-from finora.importers.statement import Classifier, plan_import
+from finora.importers.statement import Classifier, lookup_window, plan_import
 from finora.statements import Statement
 from finora.statements.base import Period, StatementLine
 
@@ -106,3 +106,22 @@ def test_paginate_respects_telegram_limit():
     assert len(pages) > 1
     assert all(sum(len(x) + 1 for x in p) <= 3300 for p in pages)
     assert [x for p in pages for x in p] == lines  # no se pierde ni se repite ninguna
+
+
+def test_card_statement_compares_each_currency_separately():
+    lines = [
+        StatementLine(D, "Cafe Sol", "CAFE SOL", Decimal("-5"), currency="USD"),
+        StatementLine(D - dt.timedelta(days=20), "Spotify", "SPOTIFY", Decimal("-5"), currency="PEN"),
+    ]
+    periods = [Period(D.replace(day=1), D, Decimal(0), Decimal(-5), Decimal(-5), c) for c in ("PEN", "USD")]
+    st = Statement("BCP Crédito", "PEN", lines, periods)
+    existing = [Tx(1, D, Decimal("-5"), "Café", currency="USD"), Tx(2, D, Decimal("-5"), "Pan", currency="PEN")]
+    plan = plan_import(
+        st, SimpleNamespace(id=7, name="BCP Crédito"), existing, Classifier(CATS, CategorySuggester([]), []), "h"
+    )
+    assert [(d.description, t.id) for d, t in plan.duplicates] == [("Cafe Sol", 1)]
+    assert [(d.description, d.currency) for d in plan.unsure] == [("Spotify", "PEN")]
+    assert [t.id for t in plan.orphans] == [2]
+    assert "el periodo cuadra" in report_text(plan)[0]  # dos monedas, pero un solo periodo
+    # La compra es anterior al ciclo: el rango de búsqueda tiene que llegar hasta ella.
+    assert lookup_window(st)[0] == D - dt.timedelta(days=23)

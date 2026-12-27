@@ -87,7 +87,7 @@ def to_draft(line: StatementLine, statement: Statement, method: str, file_hash: 
     return Draft(
         description=line.description,
         amount=abs(line.amount),
-        currency=statement.currency,
+        currency=line.currency or statement.currency,
         date=line.date,
         kind="income" if line.amount > 0 else "expense",
         payment_method=method,
@@ -107,7 +107,9 @@ def plan_import(
     file_hash: str,
 ) -> StatementImport:
     result = StatementImport(statement, method.name, file_hash)
-    candidates = [duplicates.Candidate(ln.date, ln.amount, statement.currency, method.id) for ln in statement.lines]
+    candidates = [
+        duplicates.Candidate(ln.date, ln.amount, ln.currency or statement.currency, method.id) for ln in statement.lines
+    ]
     drafts = [to_draft(ln, statement, method.name, file_hash) for ln in statement.lines]
 
     # 1) Uno a uno.
@@ -136,7 +138,7 @@ def plan_import(
         for t in left_existing
         if t.id not in in_group
         and t.payment_method_id == method.id
-        and t.currency == statement.currency
+        and t.currency in statement.currencies
         and statement.start <= t.date <= statement.end
     ]
 
@@ -144,6 +146,8 @@ def plan_import(
 
 
 def lookup_window(statement: Statement) -> tuple[dt.date, dt.date]:
-    """Las fechas entre las que hay que buscar duplicados: el periodo del PDF ±3 días."""
+    """Las fechas entre las que hay que buscar duplicados: el periodo del PDF ±3 días.
+
+    Una compra puede ser anterior al periodo: la tarjeta la cobra en el ciclo en que la procesa."""
     margin = dt.timedelta(days=duplicates.MAX_DAYS)
-    return statement.start - margin, statement.end + margin
+    return min(statement.start, *(ln.date for ln in statement.lines)) - margin, statement.end + margin

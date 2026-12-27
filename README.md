@@ -17,7 +17,7 @@ A Telegram bot that tracks personal finances. Send it an expense as **text, a vo
 | ✍️ `lidl 14.60 n26` | Rules, no AI. Complex messages go to a language model |
 | 🎙 A voice note | Whisper, then the same path as text |
 | 📷 A receipt or a banking app screenshot | A vision model transcribes it; code decides the total, currency and payment method |
-| 📄 A bank statement (BCP, N26, BNP Paribas, Revolut) | One parser per bank, no AI. Checks that balances add up and compares it with what you already logged |
+| 📄 A bank statement (BCP account or credit card, N26, BNP Paribas, Revolut) | One parser per format, no AI. Checks that balances add up and compares it with what you already logged |
 
 ## How it works
 

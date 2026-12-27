@@ -385,7 +385,10 @@ async def _read_photo(message: Message, uid: int, image: bytes, mime: str, capti
         await message.answer("😵 No pude leer la imagen ahora (la IA no responde). Escríbeme el gasto, porfa.")
         return
     if not drafts:
-        await message.answer("📷 No encontré una boleta ni movimientos en la imagen.")
+        await message.answer(
+            "📷 No encontré una boleta ni movimientos en la imagen.\n"
+            "Si es un estado de cuenta, mándame el <b>PDF</b>: lo leo completo y compruebo los saldos."
+        )
         return
     # Primero confirmo el medio de pago de TODA la foto (un toque); después, la categoría de cada movimiento.
     batch_id = await photos.add(uid, PhotoBatch(drafts))
@@ -693,8 +696,8 @@ async def on_pdf(message: Message) -> None:
     if not statement.ok:
         bad = [p for p in statement.periods if not p.ok]
         lines = [
-            f"• {p.start:%d/%m}–{p.end:%d/%m}: {money(p.opening, statement.currency)} + "
-            f"{money(p.total, statement.currency)} ≠ {money(p.closing, statement.currency)}"
+            f"• {p.start:%d/%m}–{p.end:%d/%m}: {money(p.opening, p.currency or statement.currency)} + "
+            f"{money(p.total, p.currency or statement.currency)} ≠ {money(p.closing, p.currency or statement.currency)}"
             for p in bad
         ]
         await message.answer(

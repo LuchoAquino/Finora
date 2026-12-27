@@ -121,7 +121,7 @@ También puedes:
 🎙 mandarme una <b>nota de voz</b> dictando el gasto;
 📷 mandarme una <b>foto de la boleta</b> o una <b>captura de tu app del banco</b>
    (puedes poner el medio de pago en el comentario de la foto, ej. <code>n26</code>);
-📄 mandarme el <b>PDF del estado de cuenta</b> (BCP ahorros, N26, BNP Paribas o Revolut):
+📄 mandarme el <b>PDF del estado de cuenta</b> (BCP ahorros o tarjeta Visa, N26, BNP Paribas o Revolut):
    lo comparo con lo que ya tienes y te pregunto por lo que parezca repetido.
 
 Comandos:
@@ -167,7 +167,7 @@ def _group_line(existing: Transaction, drafts: list[Draft]) -> str:
 def report_text(plan: StatementImport) -> tuple[str, int]:
     """El informe de verificación: qué cuadra con lo que anoté y qué no. No guarda nada."""
     st = plan.statement
-    n_periods = len(st.periods)
+    n_periods = len({(p.start, p.end) for p in st.periods})  # la tarjeta BCP trae uno por moneda
     what = "el periodo cuadra" if n_periods == 1 else f"los {n_periods} meses cuadran"
     grouped = sum(len(ds) for _, ds in plan.groups)
     head = [
