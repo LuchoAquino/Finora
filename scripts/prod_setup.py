@@ -33,7 +33,7 @@ WITH_SEQUENCE = {"payment_methods", "categories"}  # su id es un número que da 
 CHECK = """
     SELECT coalesce(m.name, '(sin medio)'), t.currency, count(*), sum(t.amount)
     FROM transactions t LEFT JOIN payment_methods m ON m.id = t.payment_method_id
-    GROUP BY 1, 2 ORDER BY 1, 2
+    GROUP BY 1, 2
 """
 
 
@@ -94,7 +94,8 @@ def copy_all(source: psycopg.Connection, target: psycopg.Connection) -> bool:
         if here != there:
             raise SystemExit(f"{table}: {here} filas aquí y {there} en Neon. No guardé nada.")
         print(f"  {table}: {here} filas")
-    if source.execute(CHECK).fetchall() != target.execute(CHECK).fetchall():
+    # Se ordenan aquí y no en SQL: cada base ordena el texto a su manera y las listas saldrían distintas.
+    if sorted(source.execute(CHECK).fetchall()) != sorted(target.execute(CHECK).fetchall()):
         raise SystemExit("Las sumas por medio de pago y moneda no coinciden. No guardé nada.")
     return True
 

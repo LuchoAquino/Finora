@@ -1,6 +1,6 @@
 # Bitácora · Fase 6: producción
 
-> El bot vive en Render y los datos en Neon, sin mi PC y sin pagar nada. Código, imagen y CI listos; falta el primer despliegue real ([guía](../despliegue.md)).
+> El bot vive en Render y los datos en Neon, sin mi PC y sin pagar nada. Desplegado en diciembre de 2026 ([guía](../despliegue.md)).
 
 ## 1. Dónde vive
 
@@ -48,5 +48,7 @@ En cada push a `main` y en cada PR: estilo, migraciones desde cero, tests con un
 ## 6. Pasar los datos
 
 `make prod-setup` crea las tablas en Neon y copia mis datos en **una sola transacción**: compara filas y sumas antes de confirmar, y no hace nada si ya hay datos.
+
+🐛 La primera copia real falló aunque los datos eran iguales: yo comparaba las sumas en el orden que daba cada base, y Neon ordena el texto distinto que mi Postgres. Ahora se ordenan en Python antes de comparar.
 
 Las migraciones se corren desde mi PC (`make prod-migrate`) y no al arrancar el servidor: con tan poca CPU, cada arranque sería más lento.

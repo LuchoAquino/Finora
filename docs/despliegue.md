@@ -65,9 +65,23 @@ Para que responda siempre al instante, crea en <https://cron-job.org> (gratis) u
 | Publicar un cambio con una migración nueva | Primero `make prod-migrate`, después `git push` |
 | Cambiar una clave | Render → *Environment* |
 | Ver los errores | Render → *Logs* |
-| Usar el bot en mi PC un rato | `make webhook-off` y `make bot`. Para volver: Render → *Manual Deploy* → *Restart service* |
 
-Ojo: `make bot` usa la base **local** y Render usa Neon. Son dos bases distintas.
+## Local y producción
+
+| | Local | Producción |
+|---|---|---|
+| Dónde corre | Mi PC, mientras `make bot` esté abierto | Render |
+| Base de datos | Postgres en Docker | Neon |
+| Claves | `.env` | Variables de Render (copiadas de `secrets/prod.env`) |
+| Mensajes | El bot le pregunta a Telegram (*polling*) | Telegram llama al bot (*webhook*) |
+| Para qué | Probar cambios | Anotar mis gastos |
+
+**Preparar local, una sola vez.** Sin esto, las pruebas chocan con producción:
+
+1. **Un bot de prueba.** En @BotFather, `/newbot`, y su token va en `TELEGRAM_BOT_TOKEN` de `.env`. Un bot de Telegram solo puede escuchar en un sitio a la vez; con dos, los dos funcionan al mismo tiempo. `secrets/prod.env` y Render se quedan con el token de siempre.
+2. **Un Sheet de prueba.** La base local se copió con mi Sheet real conectado, y cada sincronización **lo reescribe entero**. Antes de anotar nada en el bot de prueba: `/conectar` con el enlace de otro Sheet.
+
+**Cada cambio:** `make up` → `make bot` y probar con el bot de prueba → `make lint` y `make test` → commit → (`make prod-migrate` si hay una migración nueva) → `git push`.
 
 ## Qué pasa si se acaba lo gratis
 
